@@ -1,0 +1,31 @@
+{
+  "name": "i-build-it",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.6.5",
+  "scripts": {
+    "dev": "pnpm --parallel --filter \"@ibuildit/*\" dev",
+    "dev:api": "pnpm --filter @ibuildit/api dev",
+    "dev:web": "pnpm --filter @ibuildit/web dev",
+    "build": "pnpm --filter @ibuildit/shared build && pnpm --filter @ibuildit/api build && pnpm --filter @ibuildit/web build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint",
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:migrate": "pnpm --filter @ibuildit/api prisma:migrate",
+    "db:seed": "pnpm --filter @ibuildit/api db:seed"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@prisma/client",
+      "@prisma/engines",
+      "prisma",
+      "esbuild"
+    ]
+  }
+}
