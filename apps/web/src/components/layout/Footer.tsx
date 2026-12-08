@@ -11,7 +11,7 @@ export function Footer() {
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent-primary)] text-white">
               <Cpu className="h-4 w-4" />
             </span>
-            <span className="font-display text-base font-bold">I Build It</span>
+            <span className="font-display text-base font-bold">PC Craft</span>
           </Link>
           <p className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]">
             Morocco&apos;s PC hardware price &amp; stock comparison platform and
@@ -105,7 +105,7 @@ export function Footer() {
         </div>
       </div>
       <div className="border-t border-[var(--border-subtle)] py-5 text-center text-xs text-[var(--text-secondary)]">
-        © {new Date().getFullYear()} I Build It. Crafted with warm precision.
+        © {new Date().getFullYear()} PC Craft. Crafted with warm precision.
       </div>
     </footer>
   );

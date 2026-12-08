@@ -1330,7 +1330,7 @@ async function main() {
 
   const adminUser = await prisma.user.create({
     data: {
-      name: 'I Build It Admin',
+      name: 'PC Craft Admin',
       email: 'admin@ibuildit.com',
       passwordHash: adminPasswordHash,
       role: 'ADMIN',

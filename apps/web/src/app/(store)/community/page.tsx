@@ -4,9 +4,9 @@ import { CommunityGalleryClient } from '@/components/community/CommunityGalleryC
 import { Skeleton } from '@/components/ui/primitives';
 
 export const metadata: Metadata = {
-  title: 'Community PC Build Showcase | I Build It',
+  title: 'Community PC Build Showcase | PC Craft',
   description:
-    'Browse, upvote, and clone real custom PC rigs engineered by the I Build It community.',
+    'Browse, upvote, and clone real custom PC rigs engineered by the PC Craft community.',
 };
 
 export default function CommunityPage() {

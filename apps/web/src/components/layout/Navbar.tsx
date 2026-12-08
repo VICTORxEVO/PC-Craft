@@ -82,7 +82,7 @@ export function Navbar() {
               </span>
               <div className="leading-tight">
                 <span className="font-display block text-base font-bold tracking-tight">
-                  I Build It
+                  PC Craft
                 </span>
                 <span className="block text-[10px] font-medium uppercase tracking-widest text-[var(--accent-secondary)]">
                   Morocco PC Compare

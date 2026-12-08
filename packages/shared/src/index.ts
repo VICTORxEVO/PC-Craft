@@ -1,4 +1,4 @@
-export const APP_NAME = 'I Build It';
+export const APP_NAME = 'PC Craft';
 export const API_VERSION = 'v1';
 
 export * from './categories.js';

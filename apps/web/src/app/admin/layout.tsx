@@ -159,7 +159,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
               </span>
               <div className="leading-tight">
                 <span className="font-display block text-sm font-bold tracking-tight sm:text-base">
-                  I Build It
+                  PC Craft
                 </span>
                 <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-widest text-[var(--accent-secondary)]">
                   <ShieldCheck className="h-3 w-3" />

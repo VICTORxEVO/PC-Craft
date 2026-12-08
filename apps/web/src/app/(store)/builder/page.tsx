@@ -3,7 +3,7 @@ import { PcBuilderClient } from '@/components/builder/PcBuilderClient';
 import { Skeleton } from '@/components/ui/primitives';
 
 export const metadata = {
-  title: 'Interactive PC Builder — I Build It',
+  title: 'Interactive PC Builder — PC Craft',
   description:
     'Configure an 8-slot custom PC with real-time socket, memory, clearance, and wattage compatibility checks.',
 };

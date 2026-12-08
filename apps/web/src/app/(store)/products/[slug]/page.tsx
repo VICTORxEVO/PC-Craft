@@ -17,7 +17,7 @@ export async function generateMetadata({
       { revalidate: 60 }
     );
 
-    const title = `${product.name} (${formatPrice(product.effectivePrice)}) | I Build It`;
+    const title = `${product.name} (${formatPrice(product.effectivePrice)}) | PC Craft`;
     const description = product.description.slice(0, 160);
 
     return {
@@ -34,9 +34,9 @@ export async function generateMetadata({
     };
   } catch {
     return {
-      title: 'PC Hardware Component | I Build It',
+      title: 'PC Hardware Component | PC Craft',
       description:
-        'Shop compatibility-verified PC hardware components with Cash on Delivery on I Build It.',
+        'Compare Moroccan PC hardware prices and stock availability on PC Craft.',
     };
   }
 }

@@ -17,7 +17,7 @@ export async function generateMetadata({
       { revalidate: 60 }
     );
 
-    const title = `${bundle.name} (${formatPrice(bundle.bundlePrice)}) | I Build It`;
+    const title = `${bundle.name} (${formatPrice(bundle.bundlePrice)}) | PC Craft`;
     const description = `${bundle.tagline} — Save ${formatPrice(bundle.savingsAmount)} (${bundle.savingsPercent}%) vs individual components.`;
 
     return {
@@ -34,7 +34,7 @@ export async function generateMetadata({
     };
   } catch {
     return {
-      title: 'Pre-Built PC Bundle | I Build It',
+      title: 'Pre-Built PC Bundle | PC Craft',
       description:
         'Curated, compatibility-verified PC rig bundles with built-in savings and Cash on Delivery.',
     };

@@ -3,7 +3,7 @@ import { ProductCatalogClient } from '@/components/product/ProductCatalogClient'
 import { Skeleton } from '@/components/ui/primitives';
 
 export const metadata = {
-  title: 'PC Hardware Catalog — I Build It',
+  title: 'PC Hardware Catalog — PC Craft',
   description:
     'Browse CPUs, Coolers, Motherboards, RAM, Storage, GPUs, Cases, and PSUs with live technical spec filters.',
 };

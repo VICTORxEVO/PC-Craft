@@ -140,7 +140,7 @@ export function CommunityGalleryClient() {
             Community PC Builds
           </h1>
           <p className="text-sm leading-relaxed text-[var(--text-secondary)]">
-            Explore real custom rigs engineered by the I Build It community.
+            Explore real custom rigs engineered by the PC Craft community.
             Inspect thermals and wattage, upvote your favorites, or clone any
             rig straight into the 8-slot PC Builder.
           </p>

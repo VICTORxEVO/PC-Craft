@@ -6,6 +6,6 @@ import { startOfferScrapeScheduler } from './jobs/scrapeOffers.job.js';
 const app = createApp();
 
 app.listen(env.PORT, () => {
-  console.log(`[api] I Build It server listening on http://localhost:${env.PORT}`);
+  console.log(`[api] PC Craft server listening on http://localhost:${env.PORT}`);
   startOfferScrapeScheduler();
 });

@@ -24,8 +24,8 @@ export async function generateMetadata({
       build.items[0]?.product.primaryImageUrl ??
       undefined;
 
-    const title = `${build.name} — Custom PC Build | I Build It`;
-    const description = `Custom ${build.items.length}-part PC build (${formatWattage(build.estimatedWattage)}, ${formatPrice(build.liveTotalPrice)}) configured on I Build It.`;
+    const title = `${build.name} — Custom PC Build | PC Craft`;
+    const description = `Custom ${build.items.length}-part PC build (${formatWattage(build.estimatedWattage)}, ${formatPrice(build.liveTotalPrice)}) configured on PC Craft.`;
 
     return {
       title,
@@ -39,9 +39,9 @@ export async function generateMetadata({
     };
   } catch {
     return {
-      title: 'Shared Custom PC Build | I Build It',
+      title: 'Shared Custom PC Build | PC Craft',
       description:
-        'Inspect, customize, or order this shared custom PC build on I Build It.',
+        'Inspect, customize, or compare Moroccan store prices for this custom PC build on PC Craft.',
     };
   }
 }

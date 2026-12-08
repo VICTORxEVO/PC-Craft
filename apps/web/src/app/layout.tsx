@@ -3,7 +3,7 @@ import { AppProviders } from '@/components/providers/AppProviders';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'I Build It — Modern PC Hardware & Custom Builder',
+  title: 'PC Craft — Moroccan PC Hardware Price Comparison & Custom Builder',
   description:
     'Shop verified PC components, configure 100% compatible custom builds with real-time wattage math, and order with Cash on Delivery.',
 };

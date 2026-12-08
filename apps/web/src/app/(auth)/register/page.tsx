@@ -76,7 +76,7 @@ export default function RegisterPage() {
               <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent-primary)] text-white">
                 <Cpu className="h-5 w-5" />
               </span>
-              <span className="font-display text-lg font-bold">I Build It</span>
+              <span className="font-display text-lg font-bold">PC Craft</span>
             </div>
             <h1 className="mt-8 text-3xl font-bold leading-tight">
               Build smarter. Save every rig.

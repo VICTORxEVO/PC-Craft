@@ -27,13 +27,13 @@ export async function generateMetadata({
 
     const description =
       build.description ??
-      `${build.name} by ${build.user?.name ?? 'Community Builder'} — ${build.items.length} parts, ${formatWattage(build.estimatedWattage)}, ${formatPrice(build.liveTotalPrice)} on I Build It.`;
+      `${build.name} by ${build.user?.name ?? 'Community Builder'} — ${build.items.length} parts, ${formatWattage(build.estimatedWattage)}, ${formatPrice(build.liveTotalPrice)} on PC Craft.`;
 
     return {
-      title: `${build.name} — Community Build | I Build It`,
+      title: `${build.name} — Community Build | PC Craft`,
       description,
       openGraph: {
-        title: `${build.name} | I Build It Community`,
+        title: `${build.name} | PC Craft Community`,
         description,
         type: 'article',
         ...(coverImage ? { images: [{ url: coverImage }] } : {}),
@@ -41,9 +41,9 @@ export async function generateMetadata({
     };
   } catch {
     return {
-      title: 'Community PC Build | I Build It',
+      title: 'Community PC Build | PC Craft',
       description:
-        'Explore custom PC builds, verified compatibility, and live wattage on I Build It.',
+        'Explore custom PC builds, verified compatibility, and live wattage on PC Craft.',
     };
   }
 }
