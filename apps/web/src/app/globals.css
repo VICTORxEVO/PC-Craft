@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --font-jakarta: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-dm-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+  --font-jetbrains-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --bg-primary: #faf7f2;
+  --bg-surface: #f3ede2;
+  --bg-elevated: #ffffff;
+  --bg-muted: #eae1d3;
+  --text-primary: #1c1613;
+  --text-secondary: #6e5d53;
+  --accent-primary: #d95d24;
+  --accent-hover: #bf4e1b;
+  --accent-secondary: #c88a2b;
+  --border-subtle: #e4dace;
+  --status-ok: #2e7d5b;
+  --status-warn: #d97706;
+  --status-error: #c93b2b;
+}
+
+.dark {
+  --bg-primary: #14110f;
+  --bg-surface: #1e1916;
+  --bg-elevated: #28211d;
+  --bg-muted: #241e1a;
+  --text-primary: #f5efe6;
+  --text-secondary: #b5a499;
+  --accent-primary: #f0753a;
+  --accent-hover: #ff884d;
+  --accent-secondary: #e5a93c;
+  --border-subtle: #332a24;
+  --status-ok: #4ade80;
+  --status-warn: #fbbf24;
+  --status-error: #f87171;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--bg-primary);
+    color: var(--text-primary);
+    font-family: var(--font-dm-sans), system-ui, -apple-system, sans-serif;
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: var(--font-jakarta), system-ui, -apple-system, sans-serif;
+    letter-spacing: -0.02em;
+  }
+}
+
+.font-display {
+  font-family: var(--font-jakarta), system-ui, -apple-system, sans-serif;
+}
+
+.font-mono-spec {
+  font-family: var(--font-jetbrains-mono), ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.warm-hero-glow {
+  background: radial-gradient(
+      60% 55% at 75% 15%,
+      color-mix(in srgb, var(--accent-primary) 16%, transparent),
+      transparent 70%
+    ),
+    radial-gradient(
+      45% 45% at 15% 80%,
+      color-mix(in srgb, var(--accent-secondary) 14%, transparent),
+      transparent 70%
+    );
+}
