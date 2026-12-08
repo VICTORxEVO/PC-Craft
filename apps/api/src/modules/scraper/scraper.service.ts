@@ -1,0 +1,389 @@
+import * as cheerio from 'cheerio';
+import { Prisma } from '@prisma/client';
+import type {
+  MerchantScrapeConfig,
+  MerchantStockStatus,
+  TriggerScrapeInput,
+} from '@ibuildit/shared';
+import { prisma } from '../../config/prisma.js';
+import { recomputeProductOfferSummary } from '../merchants/merchants.service.js';
+
+/**
+ * Normalizes Moroccan price strings such as:
+ * - "4 290,00 DH" -> 4290
+ * - "4,290.50 MAD" -> 4290.5
+ * - "12.490,00 Dhs" -> 12490
+ * - "3990" -> 3990
+ */
+export function parseMoroccanPrice(raw: string | number | null | undefined): number | null {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw > 0 ? Math.round(raw * 100) / 100 : null;
+  }
+  if (!raw || typeof raw !== 'string') return null;
+
+  // Strip currency text & whitespace/nbsp
+  const cleaned = raw
+    .replace(/\u00a0/g, ' ')
+    .replace(/MAD|DHS|DH|درهم/gi, '')
+    .replace(/[^\d.,\s]/g, '')
+    .trim();
+
+  if (!cleaned) return null;
+
+  // Remove spaces used as thousands separators
+  let numericStr = cleaned.replace(/\s+/g, '');
+
+  const hasComma = numericStr.includes(',');
+  const hasDot = numericStr.includes('.');
+
+  if (hasComma && hasDot) {
+    // Whichever appears last is the decimal separator
+    if (numericStr.lastIndexOf(',') > numericStr.lastIndexOf('.')) {
+      numericStr = numericStr.replace(/\./g, '').replace(',', '.');
+    } else {
+      numericStr = numericStr.replace(/,/g, '');
+    }
+  } else if (hasComma) {
+    const parts = numericStr.split(',');
+    // e.g. "4290,00" -> decimal; "4,290" -> thousands separator
+    if (parts.length === 2 && parts[1]!.length <= 2) {
+      numericStr = numericStr.replace(',', '.');
+    } else {
+      numericStr = numericStr.replace(/,/g, '');
+    }
+  } else if (hasDot) {
+    const parts = numericStr.split('.');
+    if (parts.length > 2 || (parts.length === 2 && parts[1]!.length === 3)) {
+      numericStr = numericStr.replace(/\./g, '');
+    }
+  }
+
+  const value = Number.parseFloat(numericStr);
+  if (!Number.isFinite(value) || value <= 0) return null;
+  return Math.round(value * 100) / 100;
+}
+
+function mapSchemaOrgAvailability(raw: unknown): MerchantStockStatus | null {
+  if (typeof raw !== 'string') return null;
+  const val = raw.toLowerCase();
+  if (val.includes('instock')) return 'IN_STOCK';
+  if (val.includes('limitedavailability')) return 'LOW_STOCK';
+  if (val.includes('preorder') || val.includes('backorder')) return 'PREORDER';
+  if (val.includes('outofstock') || val.includes('soldout') || val.includes('discontinued')) {
+    return 'OUT_OF_STOCK';
+  }
+  return null;
+}
+
+function findProductOfferInJsonLd(node: unknown): {
+  priceMad: number | null;
+  stockStatus: MerchantStockStatus | null;
+} | null {
+  if (!node || typeof node !== 'object') return null;
+
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = findProductOfferInJsonLd(item);
+      if (found && (found.priceMad !== null || found.stockStatus !== null)) {
+        return found;
+      }
+    }
+    return null;
+  }
+
+  const obj = node as Record<string, unknown>;
+  if (obj['@graph']) {
+    const fromGraph = findProductOfferInJsonLd(obj['@graph']);
+    if (fromGraph) return fromGraph;
+  }
+
+  const type = obj['@type'];
+  const isProduct =
+    type === 'Product' ||
+    (Array.isArray(type) && type.includes('Product'));
+
+  if (isProduct && obj.offers) {
+    const offerList = Array.isArray(obj.offers) ? obj.offers : [obj.offers];
+    for (const offer of offerList) {
+      if (!offer || typeof offer !== 'object') continue;
+      const o = offer as Record<string, unknown>;
+      const priceMad = parseMoroccanPrice(
+        (o.price ?? o.lowPrice) as string | number | undefined
+      );
+      const stockStatus = mapSchemaOrgAvailability(o.availability);
+      if (priceMad !== null || stockStatus !== null) {
+        return { priceMad, stockStatus };
+      }
+    }
+  }
+
+  return null;
+}
+
+export interface ExtractedOfferData {
+  priceMad: number | null;
+  stockStatus: MerchantStockStatus | null;
+  source: 'JSON_LD' | 'CSS' | 'NONE';
+}
+
+export function extractOfferFromHtml(
+  html: string,
+  config?: MerchantScrapeConfig
+): ExtractedOfferData {
+  const $ = cheerio.load(html);
+  const useJsonLd = config?.useJsonLd !== false;
+
+  let priceMad: number | null = null;
+  let stockStatus: MerchantStockStatus | null = null;
+  let source: 'JSON_LD' | 'CSS' | 'NONE' = 'NONE';
+
+  // 1. JSON-LD Schema.org Product extraction (most reliable across WooCommerce & PrestaShop)
+  if (useJsonLd) {
+    $('script[type="application/ld+json"]').each((_idx, el) => {
+      if (priceMad !== null && stockStatus !== null) return;
+      const rawJson = $(el).contents().text().trim();
+      if (!rawJson) return;
+      try {
+        const parsed = JSON.parse(rawJson);
+        const found = findProductOfferInJsonLd(parsed);
+        if (found) {
+          if (priceMad === null && found.priceMad !== null) {
+            priceMad = found.priceMad;
+            source = 'JSON_LD';
+          }
+          if (stockStatus === null && found.stockStatus !== null) {
+            stockStatus = found.stockStatus;
+          }
+        }
+      } catch {
+        // Ignore malformed JSON-LD blocks
+      }
+    });
+  }
+
+  // 2. CSS Selector Fallback for price
+  if (priceMad === null) {
+    const priceSelectors = [
+      ...(config?.priceSelector ? [config.priceSelector] : []),
+      'meta[property="product:price:amount"]',
+      '[itemprop="price"]',
+      '.price ins .woocommerce-Price-amount',
+      '.price .woocommerce-Price-amount',
+      '.current-price-value',
+    ];
+
+    for (const selector of priceSelectors) {
+      const el = $(selector).first();
+      if (!el.length) continue;
+      const raw = el.attr('content') ?? el.text();
+      const parsed = parseMoroccanPrice(raw);
+      if (parsed !== null) {
+        priceMad = parsed;
+        if (source === 'NONE') source = 'CSS';
+        break;
+      }
+    }
+  }
+
+  // 3. CSS Selector Fallback for stock availability
+  if (stockStatus === null) {
+    const stockSelectors = [
+      ...(config?.stockSelector ? [config.stockSelector] : []),
+      '.stock',
+      '#product-availability',
+      '.product-availability',
+    ];
+
+    const outKeywords = (
+      config?.outOfStockKeywords ?? [
+        'rupture',
+        'out of stock',
+        'indisponible',
+        'épuisé',
+        'epuise',
+      ]
+    ).map((k) => k.toLowerCase());
+
+    const inKeywords = (
+      config?.inStockKeywords ?? ['en stock', 'in stock', 'disponible']
+    ).map((k) => k.toLowerCase());
+
+    for (const selector of stockSelectors) {
+      const text = $(selector).first().text().trim().toLowerCase();
+      if (!text) continue;
+      if (outKeywords.some((k) => text.includes(k))) {
+        stockStatus = 'OUT_OF_STOCK';
+        break;
+      }
+      if (text.includes('précommande') || text.includes('pre-order')) {
+        stockStatus = 'PREORDER';
+        break;
+      }
+      if (inKeywords.some((k) => text.includes(k))) {
+        stockStatus = 'IN_STOCK';
+        break;
+      }
+    }
+  }
+
+  return { priceMad, stockStatus, source };
+}
+
+export const scraperService = {
+  async scrapeSingleOffer(offerId: string) {
+    const offer = await prisma.merchantOffer.findUnique({
+      where: { id: offerId },
+      include: { merchant: true },
+    });
+
+    if (!offer) {
+      return { offerId, status: 'FAILED' as const, error: 'Offer not found' };
+    }
+
+    const now = new Date();
+    const config = (offer.merchant.scrapeSelectorConfig ??
+      undefined) as MerchantScrapeConfig;
+
+    try {
+      const response = await fetch(offer.productUrl, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          Accept:
+            'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'fr-MA,fr;q=0.9,en;q=0.8',
+        },
+        signal: AbortSignal.timeout(10_000),
+      });
+
+      if (response.status === 403 || response.status === 429 || response.status === 503) {
+        const errText = `HTTP ${response.status} (store bot protection / rate limit)`;
+        await prisma.merchantOffer.update({
+          where: { id: offer.id },
+          data: {
+            lastScrapedAt: now,
+            scrapeStatus: 'BLOCKED',
+            scrapeError: errText,
+          },
+        });
+        return { offerId: offer.id, status: 'BLOCKED' as const, error: errText };
+      }
+
+      if (!response.ok) {
+        const errText = `HTTP ${response.status} while fetching product page`;
+        await prisma.merchantOffer.update({
+          where: { id: offer.id },
+          data: {
+            lastScrapedAt: now,
+            scrapeStatus: 'FAILED',
+            scrapeError: errText,
+          },
+        });
+        return { offerId: offer.id, status: 'FAILED' as const, error: errText };
+      }
+
+      const html = await response.text();
+      const extracted = extractOfferFromHtml(html, config);
+
+      if (extracted.priceMad === null && extracted.stockStatus === null) {
+        const errText = 'Could not extract price or stock from page HTML';
+        await prisma.merchantOffer.update({
+          where: { id: offer.id },
+          data: {
+            lastScrapedAt: now,
+            scrapeStatus: 'FAILED',
+            scrapeError: errText,
+          },
+        });
+        return { offerId: offer.id, status: 'FAILED' as const, error: errText };
+      }
+
+      if (offer.isManualOverride) {
+        await prisma.merchantOffer.update({
+          where: { id: offer.id },
+          data: {
+            lastScrapedAt: now,
+            scrapeStatus: 'OK',
+            scrapeError: null,
+          },
+        });
+        return {
+          offerId: offer.id,
+          status: 'SKIPPED_MANUAL_OVERRIDE' as const,
+          extracted,
+        };
+      }
+
+      await prisma.merchantOffer.update({
+        where: { id: offer.id },
+        data: {
+          ...(extracted.priceMad !== null
+            ? { priceMad: new Prisma.Decimal(extracted.priceMad.toFixed(2)) }
+            : {}),
+          ...(extracted.stockStatus !== null
+            ? { stockStatus: extracted.stockStatus }
+            : {}),
+          lastScrapedAt: now,
+          scrapeStatus: 'OK',
+          scrapeError: null,
+        },
+      });
+
+      await recomputeProductOfferSummary(offer.productId);
+      return { offerId: offer.id, status: 'UPDATED' as const, extracted };
+    } catch (err) {
+      const errText =
+        err instanceof Error ? err.message : 'Network error during scrape';
+      await prisma.merchantOffer.update({
+        where: { id: offer.id },
+        data: {
+          lastScrapedAt: now,
+          scrapeStatus: 'FAILED',
+          scrapeError: errText.slice(0, 240),
+        },
+      });
+      return { offerId: offer.id, status: 'FAILED' as const, error: errText };
+    }
+  },
+
+  async syncOffers(input: TriggerScrapeInput = {}) {
+    const offers = await prisma.merchantOffer.findMany({
+      where: {
+        isActive: true,
+        merchant: { isActive: true },
+        ...(input.offerId ? { id: input.offerId } : {}),
+        ...(input.merchantId ? { merchantId: input.merchantId } : {}),
+      },
+      select: { id: true },
+      take: 250,
+    });
+
+    let updated = 0;
+    let skippedManualOverride = 0;
+    let blocked = 0;
+    let failed = 0;
+
+    // Polite concurrency batch of 3 to avoid overwhelming Moroccan store servers
+    const batchSize = 3;
+    for (let i = 0; i < offers.length; i += batchSize) {
+      const slice = offers.slice(i, i + batchSize);
+      const results = await Promise.all(
+        slice.map((o) => scraperService.scrapeSingleOffer(o.id))
+      );
+      for (const r of results) {
+        if (r.status === 'UPDATED') updated += 1;
+        else if (r.status === 'SKIPPED_MANUAL_OVERRIDE') skippedManualOverride += 1;
+        else if (r.status === 'BLOCKED') blocked += 1;
+        else failed += 1;
+      }
+    }
+
+    return {
+      total: offers.length,
+      updated,
+      skippedManualOverride,
+      blocked,
+      failed,
+    };
+  },
+};

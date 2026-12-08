@@ -1,0 +1,333 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum UserRole {
+  CUSTOMER
+  ADMIN
+}
+
+enum HardwareCategory {
+  CPU
+  CPU_COOLER
+  MOTHERBOARD
+  RAM
+  STORAGE
+  GPU
+  CASE
+  PSU
+}
+
+enum StorageProvider {
+  LOCAL
+  SUPABASE
+  EXTERNAL_URL
+}
+
+enum MerchantStockStatus {
+  IN_STOCK
+  LOW_STOCK
+  OUT_OF_STOCK
+  PREORDER
+}
+
+enum ScrapeStatus {
+  NEVER
+  OK
+  FAILED
+  BLOCKED
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PACKING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+model User {
+  id            String   @id @default(cuid())
+  name          String
+  email         String   @unique
+  passwordHash  String
+  role          UserRole @default(CUSTOMER)
+  phone         String?
+  city          String?
+  streetAddress String?
+  avatarUrl     String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  refreshTokens RefreshToken[]
+  builds        CustomBuild[]
+  orders        Order[]
+  reviews       Review[]
+  wishlistItems WishlistItem[]
+  buildLikes    BuildLike[]
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique // SHA-256 hash of refresh token (never plain text)
+  userAgent String?
+  ipAddress String?
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model Product {
+  id            String           @id @default(cuid())
+  name          String
+  slug          String           @unique
+  sku           String           @unique
+  brand         String
+  category      HardwareCategory
+  description   String
+  price         Decimal          @db.Decimal(10, 2)
+  discountPrice Decimal?         @db.Decimal(10, 2)
+  stock         Int              @default(0)
+  specs         Json             @db.JsonB // Validated via @ibuildit/shared category Zod schema
+  averageRating Float            @default(0)
+  reviewCount   Int              @default(0)
+  isFeatured    Boolean          @default(false)
+  isActive      Boolean          @default(true)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  images        ProductImage[]
+  offers        MerchantOffer[]
+  buildItems    BuildItem[]
+  bundleItems   BundleItem[]
+  orderItems    OrderItem[]
+  reviews       Review[]
+  wishlistItems WishlistItem[]
+
+  @@index([category, isActive])
+  @@index([brand])
+  @@index([price])
+  @@index([specs], type: Gin)
+}
+
+model ProductImage {
+  id              String          @id @default(cuid())
+  productId       String
+  url             String
+  storageProvider StorageProvider @default(EXTERNAL_URL)
+  storageKey      String? // Relative path for LOCAL or object path inside Supabase Storage bucket
+  altText         String?
+  isPrimary       Boolean         @default(false)
+  sortOrder       Int             @default(0)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+}
+
+model Merchant {
+  id                   String          @id @default(cuid())
+  name                 String
+  slug                 String          @unique
+  websiteUrl           String
+  logoUrl              String?
+  city                 String?
+  deliveryNotes        String?
+  isActive             Boolean         @default(true)
+  scrapeSelectorConfig Json?           @db.JsonB
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  offers MerchantOffer[]
+}
+
+model MerchantOffer {
+  id               String              @id @default(cuid())
+  productId        String
+  merchantId       String
+  productUrl       String
+  priceMad         Decimal?            @db.Decimal(10, 2)
+  originalPriceMad Decimal?            @db.Decimal(10, 2)
+  stockStatus      MerchantStockStatus @default(IN_STOCK)
+  isManualOverride Boolean             @default(false)
+  isActive         Boolean             @default(true)
+  lastScrapedAt    DateTime?
+  scrapeStatus     ScrapeStatus        @default(NEVER)
+  scrapeError      String?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, merchantId])
+  @@index([productId, isActive, priceMad])
+  @@index([merchantId, isActive])
+  @@index([scrapeStatus])
+}
+
+model CustomBuild {
+  id               String   @id @default(cuid())
+  userId           String? // Nullable so guests can generate read-only share links before signing up
+  name             String
+  slug             String   @unique
+  description      String?
+  totalPrice       Decimal  @db.Decimal(10, 2)
+  estimatedWattage Int
+  isCompatible     Boolean  @default(true)
+  isPublic         Boolean  @default(false) // Must remain false when userId is null; V2 community gallery
+  showcaseImages   Json?    @db.JsonB // Array of { url, storageProvider, storageKey }
+  likesCount       Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  user  User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  items BuildItem[]
+  likes BuildLike[]
+
+  @@index([isPublic, likesCount])
+  @@index([userId])
+}
+
+model BuildItem {
+  id           String           @id @default(cuid())
+  buildId      String
+  productId    String
+  slotCategory HardwareCategory
+  quantity     Int              @default(1) // Allows multiple RAM kits or multiple Storage drives
+
+  build   CustomBuild @relation(fields: [buildId], references: [id], onDelete: Cascade)
+  product Product     @relation(fields: [productId], references: [id])
+}
+
+model BuildLike {
+  id        String   @id @default(cuid())
+  buildId   String
+  userId    String
+  createdAt DateTime @default(now())
+
+  build CustomBuild @relation(fields: [buildId], references: [id], onDelete: Cascade)
+  user  User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([buildId, userId])
+}
+
+model PrebuiltBundle {
+  id              String          @id @default(cuid())
+  name            String
+  slug            String          @unique
+  tagline         String
+  description     String
+  targetTier      String // e.g., "1080p Gaming", "1440p Enthusiast", "4K Ultra", "Workstation"
+  bundlePrice     Decimal         @db.Decimal(10, 2)
+  coverImageUrl   String
+  imageProvider   StorageProvider @default(EXTERNAL_URL)
+  imageStorageKey String?
+  isFeatured      Boolean         @default(false)
+  isActive        Boolean         @default(true)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  items BundleItem[]
+}
+
+model BundleItem {
+  id           String           @id @default(cuid())
+  bundleId     String
+  productId    String
+  slotCategory HardwareCategory
+  quantity     Int              @default(1)
+
+  bundle  PrebuiltBundle @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+  product Product        @relation(fields: [productId], references: [id])
+}
+
+model Review {
+  id                 String   @id @default(cuid())
+  productId          String
+  userId             String
+  rating             Int // 1 to 5
+  title              String
+  comment            String
+  isVerifiedPurchase Boolean  @default(false)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, userId])
+}
+
+model WishlistItem {
+  id        String   @id @default(cuid())
+  userId    String
+  productId String
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, productId])
+}
+
+model Order {
+  id               String      @id @default(cuid())
+  orderNumber      String      @unique // Non-sequential random format: e.g., IBI-2026-8F3K9A
+  userId           String? // Nullable to support Guest COD Checkout
+  guestEmail       String?
+  guestLookupToken String?     @unique // Secret token allowing guest order confirmation & tracking
+  ipAddress        String? // Recorded for COD anti-abuse pending order caps
+  status           OrderStatus @default(PENDING)
+  paymentMethod    String      @default("COD")
+  recipientName    String
+  phone            String
+  city             String
+  streetAddress    String
+  postalCode       String?
+  deliveryNotes    String?
+  adminNotes       String?
+  subtotal         Decimal     @db.Decimal(10, 2)
+  shippingFee      Decimal     @db.Decimal(10, 2)
+  discountAmount   Decimal     @db.Decimal(10, 2) @default(0)
+  totalAmount      Decimal     @db.Decimal(10, 2)
+  expiresAt        DateTime? // Set to createdAt + 48h while PENDING; auto-cancelled if unconfirmed
+  confirmedAt      DateTime?
+  shippedAt        DateTime?
+  deliveredAt      DateTime?
+  cancelledAt      DateTime?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  user  User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  items OrderItem[]
+
+  @@index([userId, createdAt])
+  @@index([status, expiresAt])
+  @@index([phone, status])
+  @@index([ipAddress, status])
+}
+
+model OrderItem {
+  id              String  @id @default(cuid())
+  orderId         String
+  productId       String
+  productNameSnap String // Snapshot at purchase time
+  productSkuSnap  String
+  unitPrice       Decimal @db.Decimal(10, 2)
+  quantity        Int
+  sourceLabel     String? // e.g., "Custom Build: Warm Beast" or "Bundle: 1440p Pro"
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+}
