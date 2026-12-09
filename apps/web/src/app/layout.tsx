@@ -5,7 +5,7 @@ import './globals.css';
 export const metadata: Metadata = {
   title: 'PC Craft — Moroccan PC Hardware Price Comparison & Custom Builder',
   description:
-    'Shop verified PC components, configure 100% compatible custom builds with real-time wattage math, and order with Cash on Delivery.',
+    'Compare Moroccan PC hardware prices in MAD, check live store availability, and configure 100% compatible custom builds with real-time wattage math.',
 };
 
 export default function RootLayout({

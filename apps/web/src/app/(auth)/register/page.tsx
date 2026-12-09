@@ -83,12 +83,12 @@ export default function RegisterPage() {
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]">
               Create your free builder account to save custom 8-slot PC builds,
-              share links, and track Cash on Delivery orders from one dashboard.
+              share links, and manage your wishlist from one dashboard.
             </p>
           </div>
           <ul className="mt-8 space-y-2 text-xs text-[var(--text-secondary)]">
             <li>• Zero-guesswork compatibility & wattage checks</li>
-            <li>• Faster COD checkout with saved shipping info</li>
+            <li>• Compare live prices across Moroccan PC stores</li>
             <li>• Secure multi-device login sessions</li>
           </ul>
         </div>

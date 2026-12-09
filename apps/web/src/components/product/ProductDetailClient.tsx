@@ -508,8 +508,8 @@ export function ProductDetailClient({ slug }: { slug: string }) {
           <div>
             <h2 className="text-xl font-bold">Builder Reviews</h2>
             <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-              Customers with a delivered Cash on Delivery order for this part
-              automatically earn a Verified Buyer badge.
+              Share your hands-on experience, thermals, and build compatibility
+              notes for this part.
             </p>
           </div>
           <Badge tone="default" className="font-mono-spec">

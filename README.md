@@ -1,14 +1,15 @@
 # PC Craft
 
-A full-stack Moroccan PC hardware price-comparison platform, 8-slot PC compatibility builder, community rig showcase, and Cash-on-Delivery (COD) storefront built as a pnpm monorepo.
+A full-stack Moroccan PC hardware price-comparison platform, 8-slot PC compatibility builder, and community rig showcase built as a pnpm monorepo.
+
+> **Note:** PC Craft does **not** sell hardware directly. It compares live prices in MAD and stock availability across Moroccan PC retailers and links you directly to each store to purchase.
 
 ## Features
 
 - **8-Slot PC Builder & Compatibility Engine (`@ibuildit/shared`)**: Validates CPU ↔ Motherboard socket, DDR4/DDR5 memory types, RAM capacity/slots, GPU length & cooler height clearances against the case, radiator support, storage interfaces, and PSU wattage headroom.
-- **Moroccan Store Price Comparison**: Aggregates live offers across Moroccan hardware retailers with scheduled 6-hour scraping, automated offer discovery (WooCommerce Store API, sitemaps, HTML search), and multi-merchant build optimization.
-- **Storefront, Bundles & Community Showcase**: Filterable catalog, pre-configured hardware bundles, user-published builds with upvotes and showcase photo uploads, wishlists, and product reviews.
-- **Cash-on-Delivery (COD) Checkout & Order Tracking**: Guest and authenticated checkout with anti-abuse pending order limits, automatic stock reservation, and order status timeline tracking.
-- **Admin Dashboard**: Manage products, Moroccan merchants, merchant offers, bundles, COD orders, and scraper/discovery runs.
+- **Moroccan Store Price Comparison**: Aggregates live offers across Moroccan hardware retailers with scheduled 6-hour scraping, automated offer discovery (WooCommerce Store API, sitemaps, HTML search), and multi-merchant build optimization that finds the cheapest single-store or split-store total.
+- **Storefront, Bundles & Community Showcase**: Filterable catalog, curated hardware configurations, user-published builds with upvotes and showcase photo uploads, wishlists, and product reviews.
+- **Admin Dashboard**: Manage products, Moroccan merchants, merchant offers, bundles, and scraper/discovery runs.
 
 ## Monorepo Structure
 

@@ -9,7 +9,7 @@ import {
   Package,
   ShieldCheck,
   Sparkles,
-  Truck,
+  Store,
   Wrench,
   Zap,
 } from 'lucide-react';
@@ -119,15 +119,15 @@ export default function HomePage() {
             </Card>
             <Card className="flex items-start gap-3.5 bg-[var(--bg-surface)]/80 p-4 backdrop-blur-xs">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--accent-primary)]">
-                <Truck className="h-5 w-5" />
+                <Store className="h-5 w-5" />
               </span>
               <div>
                 <h2 className="text-sm font-semibold">
-                  Cash on Delivery + Phone Confirm
+                  Moroccan Store Price Comparison
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                  Checkout as a guest or member. Pay only when your hardware
-                  arrives at your door.
+                  Compare live MAD prices and stock across Moroccan retailers,
+                  then buy directly from the store with the best offer.
                 </p>
               </div>
             </Card>

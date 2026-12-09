@@ -1,12 +1,12 @@
-# I Build It — Master Architecture & Step-by-Step Build Plan (`PLAN-V1.4`)
+# PC Craft — Master Architecture & Step-by-Step Build Plan (`PLAN-V1.4`)
 
 > **Plan Version**: `PLAN-V1.4` *(Updated from `V1.3` — Added Per-Phase Model & Thinking Level Guide + End-of-Phase Switch Reminders)*  
-> **Project**: **I Build It** — Modern PC Hardware E-Commerce & Interactive Custom PC Builder  
+> **Project**: **PC Craft** — Moroccan PC Hardware Price Comparison & Interactive Custom PC Builder  
 > **Architecture**: TypeScript Monorepo (`pnpm` workspaces) — Next.js Frontend + Node.js/Express REST API + Shared TypeScript Package  
 > **Database**: **Docker PostgreSQL 16** (confirmed for local dev) / **Supabase PostgreSQL** (prod) + Prisma ORM (`JSONB` + `GIN` Indexing)  
 > **Auth**: Custom Node.js + Express JWT (HTTP-only Cookies) + Multi-Device `RefreshToken` Sessions  
 > **Design Direction**: Modern Warm Aesthetic with Light & Dark Mode Toggle (Sand/Cream/Terracotta & Espresso/Charcoal/Copper)  
-> **Checkout Model**: Guest & Registered Cash on Delivery (COD) / Manual Order Confirmation + Spam Protection  
+> **Commerce Model**: External Store Price Comparison & Referral Links (points users directly to Moroccan PC retailers; does not sell directly)  
 > **Media Storage**: Dual-Provider Storage Adapter (`Local Disk Uploads` for dev + **Supabase Storage** for prod + `External Image URLs`)  
 > **Execution Mode**: AI builds 100% of the code step-by-step with plain-language architectural explanations & guided walkthroughs after every phase for learning
 
@@ -41,7 +41,7 @@
 
 ## 1. Project Vision & Core Features
 
-**I Build It** empowers both first-time PC builders and seasoned hardware enthusiasts to shop individual PC components, configure 100% compatible custom rigs without guesswork, explore pre-built bundles, and share completed builds with the community.
+**PC Craft** empowers both first-time PC builders and seasoned hardware enthusiasts to compare component prices across Moroccan PC retailers, configure 100% compatible custom rigs without guesswork, explore curated builds, and share completed builds with the community. **PC Craft does not sell hardware directly**—every part and build links users to the Moroccan stores with the best live offers.
 
 ### Core Capabilities
 1. **Hardware Storefront & Smart Spec Filtering**:
@@ -59,12 +59,12 @@
    - Verified buyer badge on product star ratings & written reviews.
    - Public gallery where builders publish their rigs with build photos, part breakdown, total price, wattage, and community upvotes, plus **"Clone This Build"**.
 5. **Customer Accounts & Multi-Device Sessions (`/account`)**:
-   - Custom Node.js/Express JWT authentication (HTTP-only cookies via same-origin Next.js proxy) backed by hashed multi-device `RefreshToken` sessions, saved custom builds, product wishlist, shipping address book, and live COD order status tracking.
-6. **Guest & Registered Cash on Delivery (COD) Checkout + Anti-Abuse (`/checkout`)**:
-   - Supports both **Guest Checkout** (with secure `guestLookupToken` + phone lookup for order status tracking) and **Logged-In Customer Checkout**.
-   - Live server-side cart quote (`POST /orders/quote`), `expectedTotalAmount` price-drift guard (`409`), atomic conditional stock decrement (`stock >= qty`), non-sequential order numbers (`IBI-YYYY-XXXXXX`), COD rate-limiting, max active `PENDING` orders cap per phone/IP, and automatic **48-hour expiry** of unconfirmed `PENDING` orders with stock restoration.
+   - Custom Node.js/Express JWT authentication (HTTP-only cookies via same-origin Next.js proxy) backed by hashed multi-device `RefreshToken` sessions, saved custom builds, and product wishlist.
+6. **Moroccan Store Price Comparison & Build Optimizer (`/stores`, `/builder`)**:
+   - Aggregates live MAD prices and stock status across Moroccan hardware retailers (scheduled 6-hour scraping + automated discovery).
+   - Multi-merchant build optimizer calculates the cheapest single-store or split-store total and links users directly to each retailer's product page to purchase.
 7. **Admin Dashboard (`/admin`)**:
-   - Revenue/orders/low-stock KPI cards, Product CRUD with dynamic per-category spec forms, Dual Image Uploader (`Local` for dev, **Supabase Storage** for prod, or `URL`), Pre-built Bundle editor, and COD Order fulfillment board (`PENDING` → `CONFIRMED` → `PACKING` → `SHIPPED` → `DELIVERED` / `CANCELLED`).
+   - Catalog/offer/scraper KPI cards, Product CRUD with dynamic per-category spec forms, Dual Image Uploader (`Local` for dev, **Supabase Storage** for prod, or `URL`), Moroccan Merchant & Offer management, Pre-built Bundle editor, and Scraper/Discovery controls.
 
 ---
 

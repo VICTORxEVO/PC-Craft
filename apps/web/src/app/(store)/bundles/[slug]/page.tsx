@@ -36,7 +36,7 @@ export async function generateMetadata({
     return {
       title: 'Pre-Built PC Bundle | PC Craft',
       description:
-        'Curated, compatibility-verified PC rig bundles with built-in savings and Cash on Delivery.',
+        'Curated, compatibility-verified PC rig bundles with live Moroccan store price comparisons.',
     };
   }
 }

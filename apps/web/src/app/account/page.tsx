@@ -109,12 +109,11 @@ export default function AccountProfilePage() {
           Profile & Session Security
         </h1>
         <p className="mt-1 text-sm text-[var(--text-secondary)]">
-          Manage your contact details for faster Cash on Delivery checkout and
-          control your active login sessions.
+          Manage your profile details and control your active login sessions.
         </p>
       </div>
 
-      {/* Profile & Default COD Shipping Form */}
+      {/* Profile Form */}
       <Card className="p-6">
         <form onSubmit={handleSaveProfile} className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-4">
