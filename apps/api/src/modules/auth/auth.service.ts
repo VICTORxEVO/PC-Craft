@@ -237,12 +237,12 @@ export const authService = {
     };
   },
 
-  async logout(userId: string, rawRefreshToken?: string) {
+  async logout(userId?: string, rawRefreshToken?: string) {
     if (!rawRefreshToken) return;
     const tokenHash = hashRefreshToken(rawRefreshToken);
     await prisma.refreshToken.updateMany({
       where: {
-        userId,
+        ...(userId ? { userId } : {}),
         tokenHash,
         revokedAt: null,
       },

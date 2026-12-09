@@ -23,6 +23,7 @@ import {
   Skeleton,
 } from '@/components/ui/primitives';
 import { apiFetch } from '@/lib/api-client';
+import { formatPrice, isProductAvailable } from '@/lib/format';
 import { formatPrice } from '@/lib/format';
 import type { ProductDto, ProductListResponse } from '@/lib/types';
 import {
@@ -225,7 +226,7 @@ export function PartPickerDrawer({
             </div>
           ) : (
             visibleCandidates.map(({ product, check }) => {
-              const outOfStock = product.stock <= 0;
+              const outOfStock = !isProductAvailable(product);
               return (
                 <div
                   key={product.id}

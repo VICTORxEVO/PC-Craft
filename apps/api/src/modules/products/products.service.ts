@@ -79,7 +79,7 @@ export function serializeProduct(product: ProductWithImages) {
     effectivePrice,
     lowestPriceMad,
     highestPriceMad,
-    stock: serializedOffers.length > 0 ? inStockOffers.length : product.stock,
+    stock: product.stock,
     inStockOffersCount: inStockOffers.length,
     offersCount: serializedOffers.length,
     bestOffer,
@@ -200,10 +200,26 @@ export const productsService = {
     }
 
     if (filters.inStock !== undefined) {
+      const hasInStockOfferSql = Prisma.sql`EXISTS (
+        SELECT 1 FROM "MerchantOffer" mo
+        JOIN "Merchant" m ON m."id" = mo."merchantId"
+        WHERE mo."productId" = p."id"
+          AND mo."isActive" = true
+          AND m."isActive" = true
+          AND mo."stockStatus" IN ('IN_STOCK', 'LOW_STOCK')
+      )`;
+      const hasAnyActiveOfferSql = Prisma.sql`EXISTS (
+        SELECT 1 FROM "MerchantOffer" mo
+        JOIN "Merchant" m ON m."id" = mo."merchantId"
+        WHERE mo."productId" = p."id"
+          AND mo."isActive" = true
+          AND m."isActive" = true
+      )`;
+      const isAvailableSql = Prisma.sql`(CASE WHEN ${hasAnyActiveOfferSql} THEN ${hasInStockOfferSql} ELSE p."stock" > 0 END)`;
       conditions.push(
         filters.inStock
-          ? Prisma.sql`p."stock" > 0`
-          : Prisma.sql`p."stock" = 0`
+          ? isAvailableSql
+          : Prisma.sql`NOT ${isAvailableSql}`
       );
     }
 
@@ -420,7 +436,22 @@ export const productsService = {
         SELECT
           COALESCE(MIN(COALESCE(p."discountPrice", p."price")), 0)::float8 AS "min",
           COALESCE(MAX(COALESCE(p."discountPrice", p."price")), 0)::float8 AS "max",
-          COUNT(*) FILTER (WHERE p."stock" > 0)::int AS "inStockCount"
+          COUNT(*) FILTER (
+            WHERE (
+              CASE WHEN EXISTS (
+                SELECT 1 FROM "MerchantOffer" mo
+                JOIN "Merchant" m ON m."id" = mo."merchantId"
+                WHERE mo."productId" = p."id" AND mo."isActive" = true AND m."isActive" = true
+              ) THEN EXISTS (
+                SELECT 1 FROM "MerchantOffer" mo
+                JOIN "Merchant" m ON m."id" = mo."merchantId"
+                WHERE mo."productId" = p."id" AND mo."isActive" = true AND m."isActive" = true
+                  AND mo."stockStatus" IN ('IN_STOCK', 'LOW_STOCK')
+              )
+              ELSE p."stock" > 0
+              END
+            )
+          )::int AS "inStockCount"
         FROM "Product" p
         ${scopeWhere}
       `),

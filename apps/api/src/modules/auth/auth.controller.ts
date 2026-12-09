@@ -112,7 +112,7 @@ export const authController = {
   async logout(req: Request, res: Response) {
     const rawRefreshToken = req.cookies?.[REFRESH_COOKIE_NAME];
     await authService.logout(
-      req.user!.sub,
+      req.user?.sub,
       typeof rawRefreshToken === 'string' ? rawRefreshToken : undefined
     );
     clearSessionCookies(res);

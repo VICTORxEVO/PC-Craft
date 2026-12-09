@@ -13,7 +13,10 @@ import {
   User,
 } from 'lucide-react';
 import { UpdateProfileInputSchema } from '@ibuildit/shared';
-import { useAuth } from '@/components/providers/AppProviders';
+import {
+  clearSessionQueryCaches,
+  useAuth,
+} from '@/components/providers/AppProviders';
 import { Badge, Button, Card, Input } from '@/components/ui/primitives';
 import { ApiError, apiFetch } from '@/lib/api-client';
 import { formatDate } from '@/lib/format';
@@ -82,7 +85,7 @@ export default function AccountProfilePage() {
         '/auth/logout-all',
         { method: 'POST' }
       );
-      queryClient.setQueryData(['auth', 'me'], null);
+      clearSessionQueryCaches(queryClient);
       await queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
       toast.success(
         `Signed out of all devices (${res.revokedSessions} session${res.revokedSessions === 1 ? '' : 's'} revoked)`

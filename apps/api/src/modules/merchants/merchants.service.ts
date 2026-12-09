@@ -75,49 +75,12 @@ export function sortOffersBestFirst<
 }
 
 /**
- * Recomputes cached `Product.price` (lowest in-stock MAD offer, or lowest priced offer)
- * and `Product.stock` (`inStockOffersCount`) so SQL sorting & filtering stay fast.
+ * Recomputes offer summary metadata for a product.
+ * Intentionally does NOT overwrite warehouse `Product.stock`, `Product.price`,
+ * or `Product.discountPrice`, which are managed independently from merchant offers.
  */
-export async function recomputeProductOfferSummary(productId: string) {
-  const activeOffers = await prisma.merchantOffer.findMany({
-    where: {
-      productId,
-      isActive: true,
-      merchant: { isActive: true },
-    },
-  });
-
-  if (activeOffers.length === 0) {
-    await prisma.product.update({
-      where: { id: productId },
-      data: { stock: 0 },
-    });
-    return;
-  }
-
-  const inStockOffers = activeOffers.filter(
-    (o) => o.stockStatus === 'IN_STOCK' || o.stockStatus === 'LOW_STOCK'
-  );
-  const pricedInStock = inStockOffers.filter((o) => o.priceMad !== null);
-  const pricedAll = activeOffers.filter((o) => o.priceMad !== null);
-  const pricePool = pricedInStock.length > 0 ? pricedInStock : pricedAll;
-
-  if (pricePool.length > 0) {
-    const lowestPrice = Math.min(...pricePool.map((o) => Number(o.priceMad)));
-    await prisma.product.update({
-      where: { id: productId },
-      data: {
-        price: new Prisma.Decimal(lowestPrice.toFixed(2)),
-        discountPrice: null,
-        stock: inStockOffers.length,
-      },
-    });
-  } else {
-    await prisma.product.update({
-      where: { id: productId },
-      data: { stock: inStockOffers.length },
-    });
-  }
+export async function recomputeProductOfferSummary(_productId: string) {
+  return;
 }
 
 export const merchantsService = {

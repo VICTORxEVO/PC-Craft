@@ -23,7 +23,7 @@ import {
   Skeleton,
 } from '@/components/ui/primitives';
 import { apiFetch } from '@/lib/api-client';
-import { formatDate, formatPrice } from '@/lib/format';
+import { formatDate, formatPrice, isProductAvailable } from '@/lib/format';
 import type { CustomBuildDto } from '@/lib/types';
 import { useBuilderStore } from '@/stores/useBuilderStore';
 
@@ -172,8 +172,10 @@ export function SharedBuildClient({ slug }: { slug: string }) {
         <Card className="divide-y divide-[var(--border-subtle)] overflow-hidden">
           {build.items.map((item) => {
             const catMeta = CATEGORY_METADATA[item.slotCategory];
-            const unavailable =
-              !item.product.isActive || item.product.stock < item.quantity;
+            const unavailable = !isProductAvailable(
+              item.product,
+              item.quantity
+            );
 
             return (
               <div

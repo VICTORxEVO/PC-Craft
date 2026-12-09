@@ -6,6 +6,10 @@ import type {
   TriggerScrapeInput,
 } from '@ibuildit/shared';
 import { prisma } from '../../config/prisma.js';
+import {
+  readResponseTextWithLimit,
+  safeFetchExternal,
+} from '../../utils/safeFetch.js';
 import { recomputeProductOfferSummary } from '../merchants/merchants.service.js';
 
 /**
@@ -75,16 +79,39 @@ function mapSchemaOrgAvailability(raw: unknown): MerchantStockStatus | null {
   return null;
 }
 
+function extractStringField(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return undefined;
+}
+
+export interface ExtractedIdentifiers {
+  mpn?: string;
+  sku?: string;
+  ean?: string;
+}
+
 function findProductOfferInJsonLd(node: unknown): {
   priceMad: number | null;
   stockStatus: MerchantStockStatus | null;
+  identifiers?: ExtractedIdentifiers;
 } | null {
   if (!node || typeof node !== 'object') return null;
 
   if (Array.isArray(node)) {
     for (const item of node) {
       const found = findProductOfferInJsonLd(item);
-      if (found && (found.priceMad !== null || found.stockStatus !== null)) {
+      if (
+        found &&
+        (found.priceMad !== null ||
+          found.stockStatus !== null ||
+          found.identifiers !== undefined)
+      ) {
         return found;
       }
     }
@@ -102,18 +129,36 @@ function findProductOfferInJsonLd(node: unknown): {
     type === 'Product' ||
     (Array.isArray(type) && type.includes('Product'));
 
-  if (isProduct && obj.offers) {
-    const offerList = Array.isArray(obj.offers) ? obj.offers : [obj.offers];
-    for (const offer of offerList) {
-      if (!offer || typeof offer !== 'object') continue;
-      const o = offer as Record<string, unknown>;
-      const priceMad = parseMoroccanPrice(
-        (o.price ?? o.lowPrice) as string | number | undefined
-      );
-      const stockStatus = mapSchemaOrgAvailability(o.availability);
-      if (priceMad !== null || stockStatus !== null) {
-        return { priceMad, stockStatus };
+  if (isProduct) {
+    const mpn = extractStringField(obj.mpn);
+    const sku = extractStringField(obj.sku);
+    const ean =
+      extractStringField(obj.gtin13) ??
+      extractStringField(obj.gtin) ??
+      extractStringField(obj.ean) ??
+      extractStringField(obj.gtin12) ??
+      extractStringField(obj.gtin8);
+
+    const identifiers: ExtractedIdentifiers | undefined =
+      mpn || sku || ean ? { mpn, sku, ean } : undefined;
+
+    if (obj.offers) {
+      const offerList = Array.isArray(obj.offers) ? obj.offers : [obj.offers];
+      for (const offer of offerList) {
+        if (!offer || typeof offer !== 'object') continue;
+        const o = offer as Record<string, unknown>;
+        const priceMad = parseMoroccanPrice(
+          (o.price ?? o.lowPrice) as string | number | undefined
+        );
+        const stockStatus = mapSchemaOrgAvailability(o.availability);
+        if (priceMad !== null || stockStatus !== null || identifiers) {
+          return { priceMad, stockStatus, identifiers };
+        }
       }
+    }
+
+    if (identifiers) {
+      return { priceMad: null, stockStatus: null, identifiers };
     }
   }
 
@@ -124,6 +169,7 @@ export interface ExtractedOfferData {
   priceMad: number | null;
   stockStatus: MerchantStockStatus | null;
   source: 'JSON_LD' | 'CSS' | 'NONE';
+  identifiers?: ExtractedIdentifiers;
 }
 
 export function extractOfferFromHtml(
@@ -136,11 +182,12 @@ export function extractOfferFromHtml(
   let priceMad: number | null = null;
   let stockStatus: MerchantStockStatus | null = null;
   let source: 'JSON_LD' | 'CSS' | 'NONE' = 'NONE';
+  let identifiers: ExtractedIdentifiers | undefined;
 
   // 1. JSON-LD Schema.org Product extraction (most reliable across WooCommerce & PrestaShop)
   if (useJsonLd) {
     $('script[type="application/ld+json"]').each((_idx, el) => {
-      if (priceMad !== null && stockStatus !== null) return;
+      if (priceMad !== null && stockStatus !== null && identifiers) return;
       const rawJson = $(el).contents().text().trim();
       if (!rawJson) return;
       try {
@@ -153,6 +200,9 @@ export function extractOfferFromHtml(
           }
           if (stockStatus === null && found.stockStatus !== null) {
             stockStatus = found.stockStatus;
+          }
+          if (!identifiers && found.identifiers) {
+            identifiers = found.identifiers;
           }
         }
       } catch {
@@ -226,7 +276,12 @@ export function extractOfferFromHtml(
     }
   }
 
-  return { priceMad, stockStatus, source };
+  return {
+    priceMad,
+    stockStatus,
+    source,
+    ...(identifiers ? { identifiers } : {}),
+  };
 }
 
 export const scraperService = {
@@ -245,7 +300,7 @@ export const scraperService = {
       undefined) as MerchantScrapeConfig;
 
     try {
-      const response = await fetch(offer.productUrl, {
+      const response = await safeFetchExternal(offer.productUrl, {
         headers: {
           'User-Agent':
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
@@ -253,7 +308,7 @@ export const scraperService = {
             'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
           'Accept-Language': 'fr-MA,fr;q=0.9,en;q=0.8',
         },
-        signal: AbortSignal.timeout(10_000),
+        timeoutMs: 10_000,
       });
 
       if (response.status === 403 || response.status === 429 || response.status === 503) {
@@ -282,7 +337,7 @@ export const scraperService = {
         return { offerId: offer.id, status: 'FAILED' as const, error: errText };
       }
 
-      const html = await response.text();
+      const html = await readResponseTextWithLimit(response);
       const extracted = extractOfferFromHtml(html, config);
 
       if (extracted.priceMad === null && extracted.stockStatus === null) {

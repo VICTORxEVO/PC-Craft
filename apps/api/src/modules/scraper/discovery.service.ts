@@ -7,6 +7,12 @@ import type {
   TriggerDiscoveryInput,
 } from '@ibuildit/shared';
 import { prisma } from '../../config/prisma.js';
+import {
+  isSameSiteHost,
+  readResponseJsonWithLimit,
+  readResponseTextWithLimit,
+  safeFetchExternal,
+} from '../../utils/safeFetch.js';
 import { recomputeProductOfferSummary } from '../merchants/merchants.service.js';
 import { extractOfferFromHtml, parseMoroccanPrice } from './scraper.service.js';
 
@@ -112,6 +118,78 @@ function isLikelyProductMatch(
   return matchedCount >= Math.min(2, targetTokens.length);
 }
 
+export interface ProductTarget {
+  id: string;
+  name: string;
+  slug: string;
+  sku: string;
+  mpn?: string | null;
+  ean?: string | null;
+  category: HardwareCategory;
+}
+
+export interface CandidateIdentifiers {
+  sku?: string;
+  mpn?: string;
+  ean?: string;
+}
+
+export function normalizeIdentifier(value?: string | null): string | null {
+  if (!value) return null;
+  const cleaned = value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  return cleaned.length >= 5 ? cleaned : null;
+}
+
+export function normalizeEan(value?: string | null): string | null {
+  if (!value) return null;
+  const digits = value.replace(/\D/g, '').replace(/^0+/, '');
+  return digits.length >= 8 ? digits : null;
+}
+
+export function isExactIdentifierMatch(
+  target: Pick<ProductTarget, 'sku' | 'mpn' | 'ean'>,
+  candidate: CandidateIdentifiers
+): boolean {
+  const targetEan = normalizeEan(target.ean);
+  const candidateEan = normalizeEan(candidate.ean);
+  if (targetEan && candidateEan && targetEan === candidateEan) {
+    return true;
+  }
+
+  const targetCodes = [
+    normalizeIdentifier(target.mpn),
+    normalizeIdentifier(target.sku),
+  ].filter((v): v is string => v !== null);
+
+  const candidateCodes = [
+    normalizeIdentifier(candidate.mpn),
+    normalizeIdentifier(candidate.sku),
+  ].filter((v): v is string => v !== null);
+
+  return targetCodes.some((tc) => candidateCodes.includes(tc));
+}
+
+export function isProductMatch(
+  target: Pick<ProductTarget, 'name' | 'sku' | 'mpn' | 'ean' | 'category'>,
+  candidate: CandidateIdentifiers & { title: string }
+): boolean {
+  const normCandidate = normalizeText(candidate.title);
+  if (target.category !== 'CASE' && normCandidate) {
+    const normTarget = normalizeText(target.name);
+    for (const banned of EXCLUDE_WHOLE_PC_WORDS) {
+      if (!normTarget.includes(banned) && normCandidate.includes(banned)) {
+        return false;
+      }
+    }
+  }
+
+  if (isExactIdentifierMatch(target, candidate)) {
+    return true;
+  }
+
+  return isLikelyProductMatch(target.name, target.category, candidate.title);
+}
+
 interface DiscoveredOffer {
   productUrl: string;
   priceMad: number | null;
@@ -119,69 +197,289 @@ interface DiscoveredOffer {
   stockStatus: MerchantStockStatus;
 }
 
-async function tryWooStoreApi(
-  baseUrl: string,
-  query: string,
-  productName: string,
-  category: HardwareCategory
-): Promise<DiscoveredOffer | null> {
+export interface CatalogEntry {
+  title: string;
+  productUrl: string;
+  priceMad: number | null;
+  originalPriceMad: number | null;
+  stockStatus: MerchantStockStatus;
+  sku?: string;
+  mpn?: string;
+  ean?: string;
+  needsDetailScrape?: boolean;
+}
+
+const MAX_WOO_CATALOG_PAGES = 15;
+const WOO_PAGE_SIZE = 100;
+
+function parseWooProductItem(item: unknown): CatalogEntry | null {
+  if (!item || typeof item !== 'object') return null;
+  const p = item as {
+    name?: string;
+    permalink?: string;
+    sku?: string;
+    is_in_stock?: boolean;
+    prices?: {
+      price?: string;
+      regular_price?: string;
+      currency_minor_unit?: number;
+    };
+  };
+
+  if (!p.name || !p.permalink) return null;
+
+  const minorUnit = p.prices?.currency_minor_unit ?? 2;
+  const divisor = Math.pow(10, minorUnit);
+
+  const rawPrice = p.prices?.price ? Number(p.prices.price) / divisor : null;
+  const rawRegular = p.prices?.regular_price
+    ? Number(p.prices.regular_price) / divisor
+    : null;
+
+  const priceMad =
+    rawPrice && Number.isFinite(rawPrice) && rawPrice > 0
+      ? Math.round(rawPrice * 100) / 100
+      : null;
+
+  const originalPriceMad =
+    rawRegular && priceMad && rawRegular > priceMad
+      ? Math.round(rawRegular * 100) / 100
+      : null;
+
+  const stockStatus: MerchantStockStatus =
+    p.is_in_stock === false ? 'OUT_OF_STOCK' : 'IN_STOCK';
+
+  return {
+    title: p.name,
+    productUrl: p.permalink,
+    priceMad: stockStatus === 'OUT_OF_STOCK' && !priceMad ? null : priceMad,
+    originalPriceMad,
+    stockStatus,
+    sku: typeof p.sku === 'string' ? p.sku.trim() || undefined : undefined,
+    needsDetailScrape: false,
+  };
+}
+
+async function fetchWooStoreCatalog(
+  baseUrl: string
+): Promise<CatalogEntry[] | null> {
+  const entries: CatalogEntry[] = [];
+
+  for (let page = 1; page <= MAX_WOO_CATALOG_PAGES; page++) {
+    try {
+      const url = `${baseUrl}/wp-json/wc/store/v1/products?per_page=${WOO_PAGE_SIZE}&page=${page}`;
+      const res = await safeFetchExternal(url, {
+        headers: REQUEST_HEADERS,
+        timeoutMs: 8_000,
+        allowedBaseUrl: baseUrl,
+      });
+      if (!res.ok) {
+        return page === 1 ? null : entries;
+      }
+
+      const json = await readResponseJsonWithLimit<unknown>(res);
+      if (!Array.isArray(json)) {
+        return page === 1 ? null : entries;
+      }
+
+      for (const item of json) {
+        const parsed = parseWooProductItem(item);
+        if (parsed && isSameSiteHost(parsed.productUrl, baseUrl)) {
+          entries.push(parsed);
+        }
+      }
+
+      if (json.length < WOO_PAGE_SIZE) break;
+    } catch {
+      return page === 1 ? null : entries;
+    }
+  }
+
+  return entries.length > 0 ? entries : null;
+}
+
+export function parseSitemapLocs(xml: string): string[] {
+  const locs: string[] = [];
+  const regex = /<loc>\s*(?:<!\[CDATA\[)?(https?:\/\/[^<\]]+)(?:\]\]>)?\s*<\/loc>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(xml)) !== null) {
+    if (match[1]) locs.push(match[1].trim());
+  }
+  return locs;
+}
+
+function isLikelyProductUrl(url: string): boolean {
+  const lower = url.toLowerCase();
+  if (
+    lower.endsWith('.xml') ||
+    lower.endsWith('.jpg') ||
+    lower.endsWith('.png') ||
+    lower.endsWith('.webp') ||
+    lower.endsWith('.pdf')
+  ) {
+    return false;
+  }
+  const excludedSegments = [
+    '/product-category/',
+    '/categorie/',
+    '/category/',
+    '/tag/',
+    '/etiquette-produit/',
+    '/brand/',
+    '/marque/',
+    '/wp-content/',
+  ];
+  return !excludedSegments.some((seg) => lower.includes(seg));
+}
+
+function slugToTitle(url: string): string {
   try {
-    const url = `${baseUrl}/wp-json/wc/store/v1/products?search=${encodeURIComponent(query)}&per_page=10`;
-    const res = await fetch(url, {
-      headers: REQUEST_HEADERS,
-      signal: AbortSignal.timeout(7_000),
+    const pathname = new URL(url).pathname.replace(/\/+$/, '');
+    const lastSegment = pathname.split('/').pop() ?? '';
+    return lastSegment
+      .replace(/\.html?$/i, '')
+      .replace(/^\d+-/, '')
+      .replace(/[-_]+/g, ' ')
+      .trim();
+  } catch {
+    return '';
+  }
+}
+
+async function fetchSitemapCatalog(
+  baseUrl: string
+): Promise<CatalogEntry[] | null> {
+  const candidateSitemaps = [
+    `${baseUrl}/product-sitemap.xml`,
+    `${baseUrl}/sitemap_products_1.xml`,
+    `${baseUrl}/sitemap.xml`,
+  ];
+
+  const productUrls = new Set<string>();
+
+  for (const sitemapUrl of candidateSitemaps) {
+    try {
+      const res = await safeFetchExternal(sitemapUrl, {
+        headers: REQUEST_HEADERS,
+        timeoutMs: 8_000,
+        allowedBaseUrl: baseUrl,
+      });
+      if (!res.ok) continue;
+
+      const xml = await readResponseTextWithLimit(res);
+      const locs = parseSitemapLocs(xml);
+      if (locs.length === 0) continue;
+
+      const childProductSitemaps = locs
+        .filter(
+          (u) =>
+            u.toLowerCase().endsWith('.xml') &&
+            /product|produit/i.test(u) &&
+            isSameSiteHost(u, baseUrl)
+        )
+        .slice(0, 3);
+
+      if (childProductSitemaps.length > 0) {
+        for (const childUrl of childProductSitemaps) {
+          try {
+            const childRes = await safeFetchExternal(childUrl, {
+              headers: REQUEST_HEADERS,
+              timeoutMs: 8_000,
+              allowedBaseUrl: baseUrl,
+            });
+            if (!childRes.ok) continue;
+            const childXml = await readResponseTextWithLimit(childRes);
+            for (const u of parseSitemapLocs(childXml)) {
+              if (isSameSiteHost(u, baseUrl) && isLikelyProductUrl(u)) {
+                productUrls.add(u);
+              }
+            }
+          } catch {
+            // Ignore failed child sitemap
+          }
+        }
+      } else {
+        for (const u of locs) {
+          if (isSameSiteHost(u, baseUrl) && isLikelyProductUrl(u)) {
+            productUrls.add(u);
+          }
+        }
+      }
+
+      if (productUrls.size > 0) break;
+    } catch {
+      // Try next sitemap URL
+    }
+  }
+
+  if (productUrls.size === 0) return null;
+
+  const entries: CatalogEntry[] = [];
+  for (const productUrl of productUrls) {
+    const title = slugToTitle(productUrl);
+    if (!title) continue;
+    entries.push({
+      title,
+      productUrl,
+      priceMad: null,
+      originalPriceMad: null,
+      stockStatus: 'IN_STOCK',
+      needsDetailScrape: true,
     });
-    if (!res.ok) return null;
+  }
 
-    const json = (await res.json()) as unknown;
-    if (!Array.isArray(json)) return null;
+  return entries.length > 0 ? entries : null;
+}
 
-    for (const item of json) {
-      if (!item || typeof item !== 'object') continue;
-      const p = item as {
-        name?: string;
-        permalink?: string;
-        is_in_stock?: boolean;
-        prices?: {
-          price?: string;
-          regular_price?: string;
-          currency_minor_unit?: number;
-        };
-      };
+async function fetchMerchantCatalog(
+  baseUrl: string
+): Promise<CatalogEntry[] | null> {
+  return (
+    (await fetchWooStoreCatalog(baseUrl)) ??
+    (await fetchSitemapCatalog(baseUrl))
+  );
+}
 
-      if (!p.name || !p.permalink) continue;
-      if (!isLikelyProductMatch(productName, category, p.name)) continue;
+async function matchFromCatalog(
+  catalog: CatalogEntry[],
+  target: ProductTarget,
+  config?: MerchantScrapeConfig
+): Promise<DiscoveredOffer | null> {
+  const matched = catalog.find((entry) => isProductMatch(target, entry));
+  if (!matched) return null;
 
-      const minorUnit = p.prices?.currency_minor_unit ?? 2;
-      const divisor = Math.pow(10, minorUnit);
+  if (!matched.needsDetailScrape) {
+    return {
+      productUrl: matched.productUrl,
+      priceMad: matched.priceMad,
+      originalPriceMad: matched.originalPriceMad,
+      stockStatus: matched.stockStatus,
+    };
+  }
 
-      const rawPrice = p.prices?.price ? Number(p.prices.price) / divisor : null;
-      const rawRegular = p.prices?.regular_price
-        ? Number(p.prices.regular_price) / divisor
-        : null;
+  try {
+    const pageRes = await safeFetchExternal(matched.productUrl, {
+      headers: REQUEST_HEADERS,
+      timeoutMs: 8_000,
+      allowedBaseUrl: baseUrl,
+    });
+    if (!pageRes.ok) return null;
 
-      const priceMad =
-        rawPrice && Number.isFinite(rawPrice) && rawPrice > 0
-          ? Math.round(rawPrice * 100) / 100
-          : null;
+    const pageHtml = await readResponseTextWithLimit(pageRes);
+    const extracted = extractOfferFromHtml(pageHtml, config);
+    const stockStatus: MerchantStockStatus =
+      extracted.stockStatus ?? (extracted.priceMad ? 'IN_STOCK' : 'OUT_OF_STOCK');
 
-      const originalPriceMad =
-        rawRegular && priceMad && rawRegular > priceMad
-          ? Math.round(rawRegular * 100) / 100
-          : null;
-
-      const stockStatus: MerchantStockStatus =
-        p.is_in_stock === false ? 'OUT_OF_STOCK' : 'IN_STOCK';
-
-      return {
-        productUrl: p.permalink,
-        priceMad: stockStatus === 'OUT_OF_STOCK' && !priceMad ? null : priceMad,
-        originalPriceMad,
-        stockStatus,
-      };
+    if (extracted.priceMad === null && stockStatus !== 'OUT_OF_STOCK') {
+      return null;
     }
 
-    return null;
+    return {
+      productUrl: matched.productUrl,
+      priceMad: extracted.priceMad,
+      originalPriceMad: null,
+      stockStatus,
+    };
   } catch {
     return null;
   }
@@ -190,8 +488,7 @@ async function tryWooStoreApi(
 async function tryHtmlSearchAndScrape(
   baseUrl: string,
   query: string,
-  productName: string,
-  category: HardwareCategory,
+  target: ProductTarget,
   config?: MerchantScrapeConfig
 ): Promise<DiscoveredOffer | null> {
   const searchUrls = [
@@ -201,13 +498,14 @@ async function tryHtmlSearchAndScrape(
 
   for (const searchUrl of searchUrls) {
     try {
-      const res = await fetch(searchUrl, {
+      const res = await safeFetchExternal(searchUrl, {
         headers: REQUEST_HEADERS,
-        signal: AbortSignal.timeout(8_000),
+        timeoutMs: 8_000,
+        allowedBaseUrl: baseUrl,
       });
       if (!res.ok) continue;
 
-      const html = await res.text();
+      const html = await readResponseTextWithLimit(res);
       const $ = cheerio.load(html);
 
       const candidates: Array<{ title: string; href: string; cardPriceText?: string }> = [];
@@ -242,6 +540,7 @@ async function tryHtmlSearchAndScrape(
             title &&
             href &&
             href.startsWith('http') &&
+            isSameSiteHost(href, baseUrl) &&
             !href.includes('/product-category/') &&
             !href.includes('/categorie/')
           ) {
@@ -252,19 +551,29 @@ async function tryHtmlSearchAndScrape(
       }
 
       const matched = candidates.find((c) =>
-        isLikelyProductMatch(productName, category, c.title)
+        isLikelyProductMatch(target.name, target.category, c.title)
       );
       if (!matched) continue;
 
       // Fetch the actual product detail page for exact JSON-LD / CSS price & stock
-      const pageRes = await fetch(matched.href, {
+      const pageRes = await safeFetchExternal(matched.href, {
         headers: REQUEST_HEADERS,
-        signal: AbortSignal.timeout(8_000),
+        timeoutMs: 8_000,
+        allowedBaseUrl: baseUrl,
       });
       if (!pageRes.ok) continue;
 
-      const pageHtml = await pageRes.text();
+      const pageHtml = await readResponseTextWithLimit(pageRes);
       const extracted = extractOfferFromHtml(pageHtml, config);
+      if (
+        extracted.identifiers &&
+        !isProductMatch(target, {
+          title: matched.title,
+          ...extracted.identifiers,
+        })
+      ) {
+        continue;
+      }
       const fallbackPrice = parseMoroccanPrice(matched.cardPriceText);
 
       const priceMad = extracted.priceMad ?? fallbackPrice;
@@ -292,11 +601,23 @@ async function tryHtmlSearchAndScrape(
 export const discoveryService = {
   async discoverForProduct(
     productId: string,
-    options?: { merchantId?: string; replaceGuessedOffers?: boolean }
+    options?: {
+      merchantId?: string;
+      replaceGuessedOffers?: boolean;
+      catalogCache?: Map<string, CatalogEntry[] | null>;
+    }
   ) {
     const product = await prisma.product.findUnique({
       where: { id: productId },
-      select: { id: true, name: true, slug: true, category: true },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        sku: true,
+        mpn: true,
+        ean: true,
+        category: true,
+      },
     });
     if (!product) {
       throw new Error('Product not found');
@@ -342,15 +663,17 @@ export const discoveryService = {
           const config = (merchant.scrapeSelectorConfig ??
             undefined) as MerchantScrapeConfig;
 
+          let catalog: CatalogEntry[] | null;
+          if (options?.catalogCache?.has(merchant.id)) {
+            catalog = options.catalogCache.get(merchant.id) ?? null;
+          } else {
+            catalog = await fetchMerchantCatalog(baseUrl);
+            options?.catalogCache?.set(merchant.id, catalog);
+          }
+
           const found =
-            (await tryWooStoreApi(baseUrl, query, product.name, product.category)) ??
-            (await tryHtmlSearchAndScrape(
-              baseUrl,
-              query,
-              product.name,
-              product.category,
-              config
-            ));
+            (catalog ? await matchFromCatalog(catalog, product, config) : null) ??
+            (await tryHtmlSearchAndScrape(baseUrl, query, product, config));
 
           if (!found) return;
 
@@ -445,11 +768,14 @@ export const discoveryService = {
       take: 15,
     });
 
+    const catalogCache = new Map<string, CatalogEntry[] | null>();
+
     let totalDiscovered = 0;
     for (const p of products) {
       const res = await this.discoverForProduct(p.id, {
         merchantId: input.merchantId,
         replaceGuessedOffers: input.replaceGuessedOffers,
+        catalogCache,
       });
       totalDiscovered += res.discoveredCount;
     }

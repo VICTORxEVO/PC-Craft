@@ -10,9 +10,10 @@ import type { ProductDto, WishlistItemDto } from '@/lib/types';
 export function useWishlist() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const wishlistKey = ['wishlist', user?.id ?? 'guest'] as const;
 
   const query = useQuery<{ items: WishlistItemDto[] }>({
-    queryKey: ['wishlist'],
+    queryKey: wishlistKey,
     queryFn: () => apiFetch<{ items: WishlistItemDto[] }>('/wishlist'),
     enabled: Boolean(user),
     staleTime: 30_000,
@@ -20,11 +21,12 @@ export function useWishlist() {
 
   const wishlistedIds = useMemo(() => {
     const set = new Set<string>();
+    if (!user) return set;
     for (const item of query.data?.items ?? []) {
       set.add(item.productId);
     }
     return set;
-  }, [query.data]);
+  }, [query.data, user]);
 
   const toggleMutation = useMutation({
     mutationFn: async ({
@@ -46,13 +48,12 @@ export function useWishlist() {
       return { product, nextState: !currentlyWishlisted };
     },
     onMutate: async ({ product, currentlyWishlisted }) => {
-      await queryClient.cancelQueries({ queryKey: ['wishlist'] });
-      const previous = queryClient.getQueryData<{ items: WishlistItemDto[] }>([
-        'wishlist',
-      ]);
+      await queryClient.cancelQueries({ queryKey: wishlistKey });
+      const previous =
+        queryClient.getQueryData<{ items: WishlistItemDto[] }>(wishlistKey);
 
       queryClient.setQueryData<{ items: WishlistItemDto[] }>(
-        ['wishlist'],
+        wishlistKey,
         (old) => {
           const currentItems = old?.items ?? [];
           if (currentlyWishlisted) {
@@ -81,7 +82,7 @@ export function useWishlist() {
     },
     onError: (err, _vars, context) => {
       if (context?.previous) {
-        queryClient.setQueryData(['wishlist'], context.previous);
+        queryClient.setQueryData(wishlistKey, context.previous);
       }
       toast.error(
         err instanceof ApiError ? err.message : 'Failed to update wishlist'
@@ -95,7 +96,7 @@ export function useWishlist() {
       );
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['wishlist'] });
+      queryClient.invalidateQueries({ queryKey: wishlistKey });
     },
   });
 
@@ -109,10 +110,11 @@ export function useWishlist() {
   };
 
   return {
-    items: query.data?.items ?? [],
-    isLoading: query.isLoading,
+    items: user ? (query.data?.items ?? []) : [],
+    isLoading: Boolean(user) && query.isLoading,
     wishlistedIds,
-    isWishlisted: (productId: string) => wishlistedIds.has(productId),
+    isWishlisted: (productId: string) =>
+      Boolean(user) && wishlistedIds.has(productId),
     toggleWishlist,
     isToggling: toggleMutation.isPending,
   };

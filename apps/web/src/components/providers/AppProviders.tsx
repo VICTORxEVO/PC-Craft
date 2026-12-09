@@ -28,6 +28,14 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+export function clearSessionQueryCaches(queryClient: QueryClient) {
+  queryClient.setQueryData(['auth', 'me'], null);
+  queryClient.removeQueries({ queryKey: ['wishlist'] });
+  queryClient.removeQueries({ queryKey: ['builds', 'mine'] });
+  queryClient.removeQueries({ queryKey: ['orders', 'mine'] });
+  queryClient.removeQueries({ queryKey: ['admin'] });
+}
+
 function AuthProviderInner({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
 
@@ -55,7 +63,7 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
     } catch {
       // Clear local session state even if cookie already expired
     } finally {
-      queryClient.setQueryData(['auth', 'me'], null);
+      clearSessionQueryCaches(queryClient);
       await queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
     }
   };

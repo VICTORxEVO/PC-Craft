@@ -254,8 +254,16 @@ export default function AdminOverviewPage() {
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    <Badge tone={part.stock === 0 ? 'error' : 'warn'}>
-                      {part.stock === 0 ? '0 stores' : '1 store'}
+                    <Badge
+                      tone={
+                        (part.inStockOffersCount ?? part.stock) === 0
+                          ? 'error'
+                          : 'warn'
+                      }
+                    >
+                      {(part.inStockOffersCount ?? part.stock) === 0
+                        ? '0 stores'
+                        : '1 store'}
                     </Badge>
                     <Link href={`/admin/products/${part.slug}/edit`}>
                       <Button variant="secondary" size="sm">

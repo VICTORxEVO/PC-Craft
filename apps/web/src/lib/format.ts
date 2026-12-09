@@ -14,6 +14,22 @@ export function formatPrice(amount: number): string {
   return `${formatted} DH`;
 }
 
+export function isProductAvailable(
+  product: {
+    stock: number;
+    isActive?: boolean;
+    offersCount?: number;
+    inStockOffersCount?: number;
+  },
+  requiredQuantity = 1
+): boolean {
+  if (product.isActive === false) return false;
+  if ((product.offersCount ?? 0) > 0) {
+    return (product.inStockOffersCount ?? 0) > 0;
+  }
+  return product.stock >= requiredQuantity;
+}
+
 export function getStockStatusMeta(
   status: 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK' | 'PREORDER'
 ): { label: string; tone: 'ok' | 'warn' | 'error' | 'amber' } {

@@ -563,6 +563,7 @@ export const builderService = {
       buffer: file.buffer,
       mimeType: file.mimeType,
       folder: 'builds',
+      subFolder: buildId,
     });
 
     const nextImages: MediaAsset[] = [
@@ -611,6 +612,36 @@ export const builderService = {
 
     const previousImages = parseShowcaseImages(existing.showcaseImages);
 
+    let sanitizedShowcaseImages: MediaAsset[] | undefined;
+    if (input.showcaseImages !== undefined) {
+      const existingByIdentity = new Map<string, MediaAsset>();
+      for (const prev of previousImages) {
+        const identity = `${prev.storageProvider}:${prev.storageKey ?? prev.url}`;
+        existingByIdentity.set(identity, prev);
+      }
+
+      sanitizedShowcaseImages = input.showcaseImages.map((incoming) => {
+        const identity = `${incoming.storageProvider}:${incoming.storageKey ?? incoming.url}`;
+        const matched = existingByIdentity.get(identity);
+        if (!matched) {
+          throw new AppError(
+            400,
+            'Showcase images can only retain or reorder photos already uploaded to this build',
+            'INVALID_SHOWCASE_IMAGES'
+          );
+        }
+        return {
+          url: matched.url,
+          storageProvider: matched.storageProvider,
+          storageKey: matched.storageKey,
+          altText:
+            incoming.altText !== undefined
+              ? incoming.altText
+              : matched.altText,
+        };
+      });
+    }
+
     const evaluated = input.items
       ? await evaluateItemsAgainstCatalog(input.items, { requireActive: true })
       : null;
@@ -628,10 +659,10 @@ export const builderService = {
             ? { description: input.description }
             : {}),
           ...(input.isPublic !== undefined ? { isPublic: input.isPublic } : {}),
-          ...(input.showcaseImages !== undefined
+          ...(sanitizedShowcaseImages !== undefined
             ? {
                 showcaseImages:
-                  input.showcaseImages as unknown as Prisma.InputJsonValue,
+                  sanitizedShowcaseImages as unknown as Prisma.InputJsonValue,
               }
             : {}),
           ...(evaluated
@@ -655,9 +686,9 @@ export const builderService = {
     });
 
     // Clean up any removed uploaded showcase files
-    if (input.showcaseImages !== undefined) {
+    if (sanitizedShowcaseImages !== undefined) {
       const keptKeys = new Set(
-        input.showcaseImages
+        sanitizedShowcaseImages
           .map((img) => img.storageKey)
           .filter((k): k is string => Boolean(k))
       );
@@ -666,6 +697,7 @@ export const builderService = {
           await mediaStorageService.deleteMedia({
             storageProvider: prev.storageProvider,
             storageKey: prev.storageKey,
+            allowedPrefix: `builds/${buildId}/`,
           });
         }
       }
@@ -705,6 +737,7 @@ export const builderService = {
         await mediaStorageService.deleteMedia({
           storageProvider: img.storageProvider,
           storageKey: img.storageKey,
+          allowedPrefix: `builds/${buildId}/`,
         });
       }
     }

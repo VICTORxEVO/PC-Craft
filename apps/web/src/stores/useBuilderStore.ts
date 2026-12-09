@@ -11,6 +11,7 @@ import {
   evaluateBuildCompatibility,
 } from '@ibuildit/shared';
 import type { BundleDto, CustomBuildDto, ProductDto } from '@/lib/types';
+import { isProductAvailable } from '@/lib/format';
 
 export interface BuilderSlotsState {
   cpu: ProductDto | null;
@@ -209,8 +210,7 @@ export const useBuilderStore = create<BuilderStore>()(
           };
 
           for (const item of build.items) {
-            const unavailable =
-              !item.product.isActive || item.product.stock < item.quantity;
+            const unavailable = !isProductAvailable(item.product, item.quantity);
             if (options?.skipUnavailable && unavailable) {
               continue;
             }

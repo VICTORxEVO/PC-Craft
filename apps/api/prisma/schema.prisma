@@ -94,6 +94,8 @@ model Product {
   name          String
   slug          String           @unique
   sku           String           @unique
+  mpn           String?
+  ean           String?
   brand         String
   category      HardwareCategory
   description   String
@@ -118,6 +120,8 @@ model Product {
 
   @@index([category, isActive])
   @@index([brand])
+  @@index([mpn])
+  @@index([ean])
   @@index([price])
   @@index([specs], type: Gin)
 }

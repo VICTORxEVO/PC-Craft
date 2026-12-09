@@ -22,7 +22,34 @@ export interface UploadImageParams {
   buffer: Buffer;
   mimeType: string;
   folder: UploadFolder;
+  subFolder?: string;
   provider?: 'LOCAL' | 'SUPABASE';
+}
+
+const ALLOWED_STORAGE_PREFIXES = ['products/', 'bundles/', 'builds/'] as const;
+
+function sanitizeSubFolder(subFolder?: string): string | null {
+  if (!subFolder) return null;
+  const cleaned = subFolder.replace(/[^a-zA-Z0-9_-]/g, '');
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+function isSafeStorageKey(
+  storageKey: string,
+  allowedPrefix?: string
+): boolean {
+  if (!storageKey || storageKey.startsWith('/') || storageKey.startsWith('\\')) {
+    return false;
+  }
+  if (storageKey.includes('..') || storageKey.includes('\\')) {
+    return false;
+  }
+  if (allowedPrefix) {
+    return storageKey.startsWith(allowedPrefix);
+  }
+  return ALLOWED_STORAGE_PREFIXES.some((prefix) =>
+    storageKey.startsWith(prefix)
+  );
 }
 
 export interface UploadedMediaResult {
@@ -62,7 +89,10 @@ export const mediaStorageService = {
       ALLOWED_IMAGE_MIME_TYPES[params.mimeType as AllowedImageMimeType];
     const targetProvider = params.provider ?? env.DEFAULT_UPLOAD_PROVIDER;
     const filename = `${Date.now()}-${crypto.randomUUID()}.${ext}`;
-    const storageKey = `${params.folder}/${filename}`;
+    const safeSubFolder = sanitizeSubFolder(params.subFolder);
+    const storageKey = safeSubFolder
+      ? `${params.folder}/${safeSubFolder}/${filename}`
+      : `${params.folder}/${filename}`;
 
     if (targetProvider === 'LOCAL') {
       if (env.NODE_ENV === 'production' && !env.ALLOW_LOCAL_UPLOADS_IN_PROD) {
@@ -73,7 +103,9 @@ export const mediaStorageService = {
         );
       }
 
-      const folderPath = path.join(UPLOADS_ROOT_DIR, params.folder);
+      const folderPath = safeSubFolder
+        ? path.join(UPLOADS_ROOT_DIR, params.folder, safeSubFolder)
+        : path.join(UPLOADS_ROOT_DIR, params.folder);
       await fs.mkdir(folderPath, { recursive: true });
       const fullPath = path.join(folderPath, filename);
       await fs.writeFile(fullPath, params.buffer);
@@ -127,8 +159,12 @@ export const mediaStorageService = {
   async deleteMedia(item: {
     storageProvider: StorageProvider;
     storageKey?: string | null;
+    allowedPrefix?: string;
   }): Promise<void> {
     if (!item.storageKey) return;
+    if (!isSafeStorageKey(item.storageKey, item.allowedPrefix)) {
+      return;
+    }
 
     if (item.storageProvider === 'LOCAL') {
       const resolvedTarget = path.resolve(UPLOADS_ROOT_DIR, item.storageKey);

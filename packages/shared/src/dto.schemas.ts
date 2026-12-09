@@ -148,6 +148,8 @@ export const CreateProductInputSchema = z
       .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Slug must be lowercase kebab-case')
       .optional(),
     sku: z.string().trim().min(2).max(64),
+    mpn: z.string().trim().min(2).max(64).nullable().optional(),
+    ean: z.string().trim().min(8).max(32).nullable().optional(),
     brand: z.string().trim().min(1).max(64),
     category: HardwareCategorySchema,
     description: z.string().trim().min(10).max(5000),
@@ -191,6 +193,8 @@ export const UpdateProductInputSchema = z
       .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Slug must be lowercase kebab-case')
       .optional(),
     sku: z.string().trim().min(2).max(64).optional(),
+    mpn: z.string().trim().min(2).max(64).nullable().optional(),
+    ean: z.string().trim().min(8).max(32).nullable().optional(),
     brand: z.string().trim().min(1).max(64).optional(),
     category: HardwareCategorySchema.optional(),
     description: z.string().trim().min(10).max(5000).optional(),

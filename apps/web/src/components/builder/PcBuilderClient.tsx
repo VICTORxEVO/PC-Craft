@@ -38,7 +38,7 @@ import {
   Skeleton,
 } from '@/components/ui/primitives';
 import { ApiError, apiFetch } from '@/lib/api-client';
-import { formatPrice } from '@/lib/format';
+import { formatPrice, isProductAvailable } from '@/lib/format';
 import type { CustomBuildDto, ProductDto } from '@/lib/types';
 import {
   getBuilderSummary,
@@ -93,7 +93,7 @@ export function PcBuilderClient() {
     ? Number(state.psu.specs.wattage ?? 0)
     : null;
 
-  const outOfStockParts = selectedParts.filter((p) => p.stock <= 0);
+  const outOfStockParts = selectedParts.filter((p) => !isProductAvailable(p));
 
   const handleSaveAndShare = async () => {
     const itemsPayload = toBuildItemsPayload(state);
@@ -303,7 +303,7 @@ export function PcBuilderClient() {
                             </Link>
                             <p className="text-xs text-[var(--text-secondary)]">
                               {prod.brand}
-                              {prod.stock <= 0 && (
+                              {!isProductAvailable(prod) && (
                                 <span className="ml-2 text-[var(--status-error)]">
                                   · Out of Stock
                                 </span>
@@ -410,7 +410,7 @@ export function PcBuilderClient() {
                       </Link>
                       <p className="text-xs text-[var(--text-secondary)]">
                         {selected.brand}
-                        {selected.stock <= 0 && (
+                        {!isProductAvailable(selected) && (
                           <span className="ml-2 font-medium text-[var(--status-error)]">
                             · Out of Stock
                           </span>

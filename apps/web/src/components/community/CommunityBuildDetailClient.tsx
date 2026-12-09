@@ -30,7 +30,7 @@ import {
   Skeleton,
 } from '@/components/ui/primitives';
 import { ApiError, apiFetch } from '@/lib/api-client';
-import { formatDate, formatPrice } from '@/lib/format';
+import { formatDate, formatPrice, isProductAvailable } from '@/lib/format';
 import type { CustomBuildDto } from '@/lib/types';
 import { useBuilderStore } from '@/stores/useBuilderStore';
 
@@ -142,7 +142,7 @@ export function CommunityBuildDetailClient({ slug }: { slug: string }) {
       : null;
 
   const availableCartParts = build.items
-    .filter((i) => i.product.isActive && i.product.stock >= i.quantity)
+    .filter((i) => isProductAvailable(i.product, i.quantity))
     .map((i) => ({ product: i.product, quantity: i.quantity }));
 
   const handleCloneToBuilder = () => {
@@ -343,8 +343,7 @@ export function CommunityBuildDetailClient({ slug }: { slug: string }) {
         <div className="grid gap-3 md:grid-cols-2">
           {build.items.map((item) => {
             const meta = CATEGORY_METADATA[item.slotCategory];
-            const inStock =
-              item.product.isActive && item.product.stock >= item.quantity;
+            const inStock = isProductAvailable(item.product, item.quantity);
 
             return (
               <Card key={item.id} className="flex items-center gap-4 p-4">
