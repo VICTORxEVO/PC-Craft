@@ -11,8 +11,10 @@ import {
   CheckCircle2,
   Cpu,
   Layers,
+  Plus,
   Save,
   Sparkles,
+  Trash2,
   Zap,
 } from 'lucide-react';
 import {
@@ -85,15 +87,18 @@ export function BundleComposerClient({
   );
 
   const [selectedBySlot, setSelectedBySlot] = useState<
-    Partial<Record<HardwareCategory, SelectedSlotEntry>>
+    Partial<Record<HardwareCategory, SelectedSlotEntry[]>>
   >(() => {
     if (!initialBundle) return {};
-    const map: Partial<Record<HardwareCategory, SelectedSlotEntry>> = {};
+    const map: Partial<Record<HardwareCategory, SelectedSlotEntry[]>> = {};
     for (const item of initialBundle.items) {
-      map[item.slotCategory] = {
-        productId: item.product.id,
-        quantity: item.quantity,
-      };
+      map[item.slotCategory] = [
+        ...(map[item.slotCategory] ?? []),
+        {
+          productId: item.product.id,
+          quantity: item.quantity,
+        },
+      ];
     }
     return map;
   });
@@ -149,25 +154,27 @@ export function BundleComposerClient({
     let totalCents = 0;
 
     for (const slot of BUILDER_SLOTS) {
-      const entry = selectedBySlot[slot.category];
-      if (!entry?.productId) continue;
-      const prod = productById.get(entry.productId);
-      if (!prod) continue;
+      const entries = selectedBySlot[slot.category] ?? [];
+      for (const entry of entries) {
+        if (!entry?.productId) continue;
+        const prod = productById.get(entry.productId);
+        if (!prod) continue;
 
-      itemsPayload.push({
-        productId: prod.id,
-        slotCategory: slot.category,
-        quantity: entry.quantity,
-      });
+        itemsPayload.push({
+          productId: prod.id,
+          slotCategory: slot.category,
+          quantity: entry.quantity,
+        });
 
-      totalCents += Math.round(prod.effectivePrice * 100) * entry.quantity;
-      buildParts.push({
-        id: prod.id,
-        name: prod.name,
-        category: prod.category,
-        specs: prod.specs as never,
-        quantity: entry.quantity,
-      });
+        totalCents += Math.round(prod.effectivePrice * 100) * entry.quantity;
+        buildParts.push({
+          id: prod.id,
+          name: prod.name,
+          category: prod.category,
+          specs: prod.specs as never,
+          quantity: entry.quantity,
+        });
+      }
     }
 
     return {
@@ -423,82 +430,173 @@ export function BundleComposerClient({
               <div className="space-y-3">
                 {BUILDER_SLOTS.map((slot) => {
                   const options = productsByCategory[slot.category];
-                  const selected = selectedBySlot[slot.category];
+                  const entries = selectedBySlot[slot.category] ?? [];
                   const canMulti =
                     slot.category === 'RAM' || slot.category === 'STORAGE';
+                  const rows =
+                    entries.length > 0
+                      ? entries
+                      : [{ productId: '', quantity: 1 }];
 
                   return (
                     <div
                       key={slot.category}
-                      className="grid gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5 sm:grid-cols-12 sm:items-center"
+                      className="space-y-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5"
                     >
-                      <div className="flex items-center gap-2.5 sm:col-span-3">
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-surface)] text-[var(--accent-primary)]">
-                          <CategoryIcon category={slot.category} />
-                        </span>
-                        <span className="text-xs font-semibold">
-                          {slot.shortLabel}
-                        </span>
-                      </div>
-
-                      <div
-                        className={canMulti ? 'sm:col-span-7' : 'sm:col-span-9'}
-                      >
-                        <select
-                          value={selected?.productId ?? ''}
-                          onChange={(e) => {
-                            const pid = e.target.value;
-                            setSelectedBySlot((prev) => {
-                              const next = { ...prev };
-                              if (!pid) {
-                                delete next[slot.category];
-                              } else {
-                                next[slot.category] = {
-                                  productId: pid,
-                                  quantity: prev[slot.category]?.quantity ?? 1,
-                                };
-                              }
-                              return next;
-                            });
-                          }}
-                          className="h-9 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
-                        >
-                          <option value="">— Empty slot —</option>
-                          {options.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name} — {formatPrice(p.effectivePrice)} (
-                              {p.stock} in stock)
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      {canMulti && (
-                        <div className="sm:col-span-2">
-                          <Input
-                            type="number"
-                            min={1}
-                            max={4}
-                            disabled={!selected?.productId}
-                            value={selected?.quantity ?? 1}
-                            onChange={(e) => {
-                              const qty = Math.max(
-                                1,
-                                Math.min(4, parseInt(e.target.value, 10) || 1)
-                              );
-                              setSelectedBySlot((prev) => {
-                                const cur = prev[slot.category];
-                                if (!cur) return prev;
-                                return {
-                                  ...prev,
-                                  [slot.category]: { ...cur, quantity: qty },
-                                };
-                              });
-                            }}
-                            className="h-9 text-center text-xs"
-                          />
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-surface)] text-[var(--accent-primary)]">
+                            <CategoryIcon category={slot.category} />
+                          </span>
+                          <span className="text-xs font-semibold">
+                            {slot.shortLabel}
+                          </span>
                         </div>
-                      )}
+                        {canMulti && rows.length < slot.maxItems && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              setSelectedBySlot((prev) => ({
+                                ...prev,
+                                [slot.category]: [
+                                  ...(prev[slot.category] ?? [
+                                    { productId: '', quantity: 1 },
+                                  ]),
+                                  { productId: '', quantity: 1 },
+                                ],
+                              }));
+                            }}
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            Add {slot.shortLabel}
+                          </Button>
+                        )}
+                      </div>
+
+                      <div className="space-y-2">
+                        {rows.map((selected, rowIndex) => (
+                          <div
+                            key={`${slot.category}-${rowIndex}`}
+                            className="grid gap-2 sm:grid-cols-12 sm:items-center"
+                          >
+                            <div
+                              className={
+                                canMulti
+                                  ? rows.length > 1
+                                    ? 'sm:col-span-9'
+                                    : 'sm:col-span-10'
+                                  : 'sm:col-span-12'
+                              }
+                            >
+                              <select
+                                value={selected?.productId ?? ''}
+                                onChange={(e) => {
+                                  const pid = e.target.value;
+                                  setSelectedBySlot((prev) => {
+                                    const current = [
+                                      ...(prev[slot.category] ?? [
+                                        { productId: '', quantity: 1 },
+                                      ]),
+                                    ];
+                                    if (!pid) {
+                                      current.splice(rowIndex, 1);
+                                    } else {
+                                      current[rowIndex] = {
+                                        productId: pid,
+                                        quantity:
+                                          current[rowIndex]?.quantity ?? 1,
+                                      };
+                                    }
+                                    const next = { ...prev };
+                                    if (current.length === 0) {
+                                      delete next[slot.category];
+                                    } else {
+                                      next[slot.category] = current;
+                                    }
+                                    return next;
+                                  });
+                                }}
+                                className="h-9 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                              >
+                                <option value="">— Empty slot —</option>
+                                {options.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name} — {formatPrice(p.effectivePrice)} (
+                                    {p.stock} in stock)
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            {canMulti && (
+                              <div className="sm:col-span-2">
+                                <Input
+                                  type="number"
+                                  min={1}
+                                  max={4}
+                                  disabled={!selected?.productId}
+                                  value={selected?.quantity ?? 1}
+                                  onChange={(e) => {
+                                    const qty = Math.max(
+                                      1,
+                                      Math.min(
+                                        4,
+                                        parseInt(e.target.value, 10) || 1
+                                      )
+                                    );
+                                    setSelectedBySlot((prev) => {
+                                      const current = [
+                                        ...(prev[slot.category] ?? []),
+                                      ];
+                                      const cur = current[rowIndex];
+                                      if (!cur) return prev;
+                                      current[rowIndex] = {
+                                        ...cur,
+                                        quantity: qty,
+                                      };
+                                      return {
+                                        ...prev,
+                                        [slot.category]: current,
+                                      };
+                                    });
+                                  }}
+                                  className="h-9 text-center text-xs"
+                                />
+                              </div>
+                            )}
+
+                            {canMulti && rows.length > 1 && (
+                              <div className="flex justify-end sm:col-span-1">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  aria-label={`Remove ${slot.shortLabel} row`}
+                                  onClick={() => {
+                                    setSelectedBySlot((prev) => {
+                                      const current = [
+                                        ...(prev[slot.category] ?? []),
+                                      ];
+                                      current.splice(rowIndex, 1);
+                                      const next = { ...prev };
+                                      if (current.length === 0) {
+                                        delete next[slot.category];
+                                      } else {
+                                        next[slot.category] = current;
+                                      }
+                                      return next;
+                                    });
+                                  }}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5 text-[var(--status-error)]" />
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   );
                 })}

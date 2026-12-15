@@ -443,6 +443,7 @@ async function fetchMerchantCatalog(
 async function matchFromCatalog(
   catalog: CatalogEntry[],
   target: ProductTarget,
+  baseUrl: string,
   config?: MerchantScrapeConfig
 ): Promise<DiscoveredOffer | null> {
   const matched = catalog.find((entry) => isProductMatch(target, entry));
@@ -643,6 +644,7 @@ export const discoveryService = {
       await prisma.merchantOffer.deleteMany({
         where: {
           productId: product.id,
+          ...(options.merchantId ? { merchantId: options.merchantId } : {}),
           isManualOverride: false,
           OR: [
             { productUrl: { endsWith: `/produit/${product.slug}` } },
@@ -672,7 +674,9 @@ export const discoveryService = {
           }
 
           const found =
-            (catalog ? await matchFromCatalog(catalog, product, config) : null) ??
+            (catalog
+              ? await matchFromCatalog(catalog, product, baseUrl, config)
+              : null) ??
             (await tryHtmlSearchAndScrape(baseUrl, query, product, config));
 
           if (!found) return;

@@ -87,7 +87,20 @@ export async function apiFetch<T>(
   }
 
   const text = await response.text();
-  const payload = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  let payload: Record<string, unknown> = {};
+  if (text) {
+    try {
+      payload = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      throw new ApiError(
+        response.status,
+        response.ok
+          ? 'Invalid JSON response from server'
+          : `Request failed (${response.status})`,
+        'INVALID_RESPONSE'
+      );
+    }
+  }
 
   if (!response.ok) {
     const errObj = (payload.error ?? {}) as {

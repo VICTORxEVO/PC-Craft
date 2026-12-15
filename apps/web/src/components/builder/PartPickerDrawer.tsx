@@ -24,7 +24,6 @@ import {
 } from '@/components/ui/primitives';
 import { apiFetch } from '@/lib/api-client';
 import { formatPrice, isProductAvailable } from '@/lib/format';
-import { formatPrice } from '@/lib/format';
 import type { ProductDto, ProductListResponse } from '@/lib/types';
 import {
   type BuilderSlotsState,
