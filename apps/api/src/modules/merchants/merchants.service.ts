@@ -78,6 +78,7 @@ export function sortOffersBestFirst<
  * Recomputes offer summary metadata for a product.
  * Intentionally does NOT overwrite warehouse `Product.stock`, `Product.price`,
  * or `Product.discountPrice`, which are managed independently from merchant offers.
+ * Queries read the best offer price live through `effectivePriceSql` (products.service.ts).
  */
 export async function recomputeProductOfferSummary(_productId: string) {
   return;

@@ -13,6 +13,7 @@ import {
 import { prisma } from '../../config/prisma.js';
 import { AppError } from '../../middlewares/error.middleware.js';
 import {
+  effectivePriceSql,
   productOffersInclude,
   serializeProduct,
 } from '../products/products.service.js';
@@ -87,6 +88,7 @@ async function evaluateItemsAgainstCatalog(
       images: {
         orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
       },
+      offers: productOffersInclude,
     },
   });
 
@@ -155,7 +157,7 @@ async function evaluateItemsAgainstCatalog(
     }
 
     const effectiveUnitCents = Math.round(
-      Number(product.discountPrice ?? product.price) * 100
+      serializeProduct(product).effectivePrice * 100
     );
     totalPriceCents += effectiveUnitCents * item.quantity;
 
@@ -378,77 +380,91 @@ export const builderService = {
     query: CommunityBuildQuery,
     viewerUserId?: string
   ) {
-    const andConditions: Prisma.CustomBuildWhereInput[] = [
-      { isPublic: true },
-      { userId: { not: null } },
+    // Price sort and filters use the live total shown on each card, not the
+    // total saved when the build was created.
+    const liveTotalSql = Prisma.sql`COALESCE((
+      SELECT SUM(${effectivePriceSql} * bi."quantity")
+      FROM "BuildItem" bi
+      JOIN "Product" p ON p."id" = bi."productId"
+      WHERE bi."buildId" = b."id"
+    ), 0)`;
+
+    const conditions: Prisma.Sql[] = [
+      Prisma.sql`b."isPublic" = TRUE`,
+      Prisma.sql`b."userId" IS NOT NULL`,
     ];
 
     if (query.q) {
-      const q = query.q.trim();
-      andConditions.push({
-        OR: [
-          { name: { contains: q, mode: 'insensitive' } },
-          { description: { contains: q, mode: 'insensitive' } },
-          { user: { name: { contains: q, mode: 'insensitive' } } },
-          {
-            items: {
-              some: {
-                product: {
-                  OR: [
-                    { name: { contains: q, mode: 'insensitive' } },
-                    { brand: { contains: q, mode: 'insensitive' } },
-                  ],
-                },
-              },
-            },
-          },
-        ],
-      });
+      const pattern = `%${query.q.trim()}%`;
+      conditions.push(Prisma.sql`(
+        b."name" ILIKE ${pattern}
+        OR b."description" ILIKE ${pattern}
+        OR EXISTS (
+          SELECT 1 FROM "User" u
+          WHERE u."id" = b."userId" AND u."name" ILIKE ${pattern}
+        )
+        OR EXISTS (
+          SELECT 1
+          FROM "BuildItem" bi
+          JOIN "Product" p ON p."id" = bi."productId"
+          WHERE bi."buildId" = b."id"
+            AND (p."name" ILIKE ${pattern} OR p."brand" ILIKE ${pattern})
+        )
+      )`);
     }
 
-    if (query.minPrice !== undefined || query.maxPrice !== undefined) {
-      andConditions.push({
-        totalPrice: {
-          ...(query.minPrice !== undefined
-            ? { gte: new Prisma.Decimal(query.minPrice.toFixed(2)) }
-            : {}),
-          ...(query.maxPrice !== undefined
-            ? { lte: new Prisma.Decimal(query.maxPrice.toFixed(2)) }
-            : {}),
-        },
-      });
+    if (query.minPrice !== undefined) {
+      conditions.push(Prisma.sql`${liveTotalSql} >= ${query.minPrice}`);
+    }
+    if (query.maxPrice !== undefined) {
+      conditions.push(Prisma.sql`${liveTotalSql} <= ${query.maxPrice}`);
     }
 
-    const where: Prisma.CustomBuildWhereInput = { AND: andConditions };
-
-    let orderBy: Prisma.CustomBuildOrderByWithRelationInput[];
+    let orderBySql: Prisma.Sql;
     switch (query.sort) {
       case 'newest':
-        orderBy = [{ createdAt: 'desc' }];
+        orderBySql = Prisma.sql`b."createdAt" DESC, b."id" DESC`;
         break;
       case 'price_asc':
-        orderBy = [{ totalPrice: 'asc' }, { likesCount: 'desc' }];
+        orderBySql = Prisma.sql`${liveTotalSql} ASC, b."likesCount" DESC, b."id" ASC`;
         break;
       case 'price_desc':
-        orderBy = [{ totalPrice: 'desc' }, { likesCount: 'desc' }];
+        orderBySql = Prisma.sql`${liveTotalSql} DESC, b."likesCount" DESC, b."id" DESC`;
         break;
       case 'popular':
       default:
-        orderBy = [{ likesCount: 'desc' }, { createdAt: 'desc' }];
+        orderBySql = Prisma.sql`b."likesCount" DESC, b."createdAt" DESC, b."id" DESC`;
         break;
     }
 
-    const skip = (query.page - 1) * query.limit;
-    const [total, builds] = await Promise.all([
-      prisma.customBuild.count({ where }),
-      prisma.customBuild.findMany({
-        where,
-        orderBy,
-        skip,
-        take: query.limit,
-        include: buildInclude,
-      }),
+    const whereSql = Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}`;
+    const offset = (query.page - 1) * query.limit;
+    const [countRows, idRows] = await Promise.all([
+      prisma.$queryRaw<Array<{ total: number }>>(Prisma.sql`
+        SELECT COUNT(*)::int AS "total"
+        FROM "CustomBuild" b
+        ${whereSql}
+      `),
+      prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT b."id"
+        FROM "CustomBuild" b
+        ${whereSql}
+        ORDER BY ${orderBySql}
+        LIMIT ${query.limit}
+        OFFSET ${offset}
+      `),
     ]);
+
+    const total = countRows[0]?.total ?? 0;
+    const orderedIds = idRows.map((row) => row.id);
+    const loadedBuilds = await prisma.customBuild.findMany({
+      where: { id: { in: orderedIds } },
+      include: buildInclude,
+    });
+    const buildById = new Map(loadedBuilds.map((b) => [b.id, b]));
+    const builds = orderedIds
+      .map((id) => buildById.get(id))
+      .filter((b): b is LoadedCustomBuild => Boolean(b));
 
     const likedIds = await fetchViewerLikedBuildIds(
       builds.map((b) => b.id),

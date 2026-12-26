@@ -104,6 +104,40 @@ export function serializeProduct(product: ProductWithImages) {
   };
 }
 
+/**
+ * SQL counterpart of `serializeProduct().effectivePrice` for a "Product" row
+ * aliased as `p`, so sorting, filtering and totals use the price shoppers see.
+ * Must pick the same offer as `bestOffer` above: in-stock offers first (priced
+ * before unpriced), then any priced offer, falling back to the reference price.
+ */
+export const effectivePriceSql = Prisma.sql`COALESCE(
+  (
+    SELECT mo."priceMad"
+    FROM "MerchantOffer" mo
+    JOIN "Merchant" m ON m."id" = mo."merchantId"
+    WHERE mo."productId" = p."id"
+      AND mo."isActive" = TRUE
+      AND m."isActive" = TRUE
+    ORDER BY
+      CASE
+        WHEN mo."stockStatus" IN ('IN_STOCK', 'LOW_STOCK')
+          THEN CASE WHEN mo."priceMad" IS NOT NULL THEN 0 ELSE 1 END
+        WHEN mo."priceMad" IS NOT NULL THEN 2
+        ELSE 3
+      END,
+      CASE mo."stockStatus"
+        WHEN 'IN_STOCK' THEN 0
+        WHEN 'LOW_STOCK' THEN 1
+        WHEN 'PREORDER' THEN 2
+        ELSE 3
+      END,
+      mo."priceMad" ASC NULLS LAST
+    LIMIT 1
+  ),
+  p."discountPrice",
+  p."price"
+)`;
+
 function slugifyName(name: string): string {
   const base = name
     .toLowerCase()
@@ -165,9 +199,9 @@ function normalizeImageInputs(images: ProductImageInput[]) {
 function buildOrderBySql(sort: ProductFilterQuery['sort']): Prisma.Sql {
   switch (sort) {
     case 'price_asc':
-      return Prisma.sql`COALESCE(p."discountPrice", p."price") ASC, p."id" ASC`;
+      return Prisma.sql`${effectivePriceSql} ASC, p."id" ASC`;
     case 'price_desc':
-      return Prisma.sql`COALESCE(p."discountPrice", p."price") DESC, p."id" DESC`;
+      return Prisma.sql`${effectivePriceSql} DESC, p."id" DESC`;
     case 'rating_desc':
       return Prisma.sql`p."averageRating" DESC, p."reviewCount" DESC, p."id" DESC`;
     case 'name_asc':
@@ -229,13 +263,13 @@ export const productsService = {
 
     if (filters.minPrice !== undefined) {
       conditions.push(
-        Prisma.sql`COALESCE(p."discountPrice", p."price") >= ${filters.minPrice}`
+        Prisma.sql`${effectivePriceSql} >= ${filters.minPrice}`
       );
     }
 
     if (filters.maxPrice !== undefined) {
       conditions.push(
-        Prisma.sql`COALESCE(p."discountPrice", p."price") <= ${filters.maxPrice}`
+        Prisma.sql`${effectivePriceSql} <= ${filters.maxPrice}`
       );
     }
 
@@ -434,8 +468,8 @@ export const productsService = {
         Array<{ min: number; max: number; inStockCount: number }>
       >(Prisma.sql`
         SELECT
-          COALESCE(MIN(COALESCE(p."discountPrice", p."price")), 0)::float8 AS "min",
-          COALESCE(MAX(COALESCE(p."discountPrice", p."price")), 0)::float8 AS "max",
+          COALESCE(MIN(${effectivePriceSql}), 0)::float8 AS "min",
+          COALESCE(MAX(${effectivePriceSql}), 0)::float8 AS "max",
           COUNT(*) FILTER (
             WHERE (
               CASE WHEN EXISTS (
@@ -720,6 +754,7 @@ export const productsService = {
           images: {
             orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
           },
+          offers: productOffersInclude,
         },
       });
     });
