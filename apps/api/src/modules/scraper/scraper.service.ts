@@ -6,6 +6,7 @@ import type {
   TriggerScrapeInput,
 } from '@ibuildit/shared';
 import { prisma } from '../../config/prisma.js';
+import { AppError } from '../../middlewares/error.middleware.js';
 import {
   readResponseTextWithLimit,
   safeFetchExternal,
@@ -284,7 +285,17 @@ export function extractOfferFromHtml(
   };
 }
 
+/** Most offers a single admin-triggered sync will check. */
+export const MANUAL_SYNC_LIMIT = 250;
+
+let fullSyncRunning = false;
+
 export const scraperService = {
+  /** True while a sync across all stores is in progress. */
+  isFullSyncRunning() {
+    return fullSyncRunning;
+  },
+
   async scrapeSingleOffer(offerId: string) {
     const offer = await prisma.merchantOffer.findUnique({
       where: { id: offerId },
@@ -389,7 +400,9 @@ export const scraperService = {
     } catch (err) {
       const errText =
         err instanceof Error ? err.message : 'Network error during scrape';
-      await prisma.merchantOffer.update({
+      // updateMany: the offer may have been deleted while the page was loading,
+      // and that must not abort the rest of the sync.
+      await prisma.merchantOffer.updateMany({
         where: { id: offer.id },
         data: {
           lastScrapedAt: now,
@@ -401,16 +414,64 @@ export const scraperService = {
     }
   },
 
-  async syncOffers(input: TriggerScrapeInput = {}) {
+  /**
+   * Checks offers least recently checked first (never checked before all), so
+   * repeated runs reach every offer even when there are more than `limit`.
+   */
+  async syncOffers(
+    input: TriggerScrapeInput = {},
+    options: {
+      /** Maximum offers to check; null checks every matching offer. */
+      limit?: number | null;
+      /** Only check offers whose last check is older than this. */
+      checkedBefore?: Date;
+    } = {}
+  ) {
+    const isFullSync = !input.offerId && !input.merchantId;
+    if (!isFullSync) return scraperService.runSync(input, options);
+
+    if (fullSyncRunning) {
+      throw new AppError(
+        409,
+        'A full store sync is already running. Try again once it finishes.',
+        'SYNC_ALREADY_RUNNING'
+      );
+    }
+    fullSyncRunning = true;
+    try {
+      return await scraperService.runSync(input, options);
+    } finally {
+      fullSyncRunning = false;
+    }
+  },
+
+  async runSync(
+    input: TriggerScrapeInput,
+    options: { limit?: number | null; checkedBefore?: Date }
+  ) {
+    const limit =
+      options.limit === undefined ? MANUAL_SYNC_LIMIT : options.limit;
     const offers = await prisma.merchantOffer.findMany({
       where: {
         isActive: true,
         merchant: { isActive: true },
         ...(input.offerId ? { id: input.offerId } : {}),
         ...(input.merchantId ? { merchantId: input.merchantId } : {}),
+        ...(options.checkedBefore
+          ? {
+              OR: [
+                { lastScrapedAt: null },
+                { lastScrapedAt: { lt: options.checkedBefore } },
+              ],
+            }
+          : {}),
       },
       select: { id: true },
-      take: 250,
+      orderBy: [
+        { lastScrapedAt: { sort: 'asc', nulls: 'first' } },
+        { id: 'asc' },
+      ],
+      ...(limit !== null ? { take: limit } : {}),
     });
 
     let updated = 0;

@@ -768,24 +768,32 @@ export const discoveryService = {
 
     const products = await prisma.product.findMany({
       where: { isActive: true },
-      select: { id: true },
-      take: 15,
+      select: { id: true, name: true },
+      orderBy: { id: 'asc' },
     });
 
     const catalogCache = new Map<string, CatalogEntry[] | null>();
 
     let totalDiscovered = 0;
+    let productsFailed = 0;
     for (const p of products) {
-      const res = await this.discoverForProduct(p.id, {
-        merchantId: input.merchantId,
-        replaceGuessedOffers: input.replaceGuessedOffers,
-        catalogCache,
-      });
-      totalDiscovered += res.discoveredCount;
+      try {
+        const res = await this.discoverForProduct(p.id, {
+          merchantId: input.merchantId,
+          replaceGuessedOffers: input.replaceGuessedOffers,
+          catalogCache,
+        });
+        totalDiscovered += res.discoveredCount;
+      } catch (err) {
+        // One bad product must not stop the rest of the catalog
+        productsFailed += 1;
+        console.error(`[discovery] "${p.name}" failed:`, err);
+      }
     }
 
     return {
-      productsScanned: products.length,
+      productsScanned: products.length - productsFailed,
+      productsFailed,
       totalDiscovered,
     };
   },
