@@ -3,11 +3,11 @@ import {
   extractOfferFromHtml,
   parseMoroccanPrice,
 } from '../modules/scraper/scraper.service.js';
+import { parseSitemapLocs } from '../modules/scraper/discovery.service.js';
 import {
   isExactIdentifierMatch,
   isProductMatch,
-  parseSitemapLocs,
-} from '../modules/scraper/discovery.service.js';
+} from '../modules/scraper/productMatching.js';
 
 describe('Moroccan Store Scraper Parser (MAD & Stock Availability)', () => {
   it('parses Moroccan Dirham price strings accurately', () => {
@@ -60,6 +60,43 @@ describe('Moroccan Store Scraper Parser (MAD & Stock Availability)', () => {
     expect(result.source).toBe('CSS');
     expect(result.priceMad).toBe(8490);
     expect(result.stockStatus).toBe('OUT_OF_STOCK');
+  });
+
+  describe('on a page that also shows other products', () => {
+    const config = { useJsonLd: true, priceSelector: '.price .woocommerce-Price-amount' };
+    const amount = (price: string) =>
+      `<span class="price"><span class="woocommerce-Price-amount">${price}</span></span>`;
+    const others = `
+      <div class="wd-products-nav">${amount('2.699,00 MAD')}</div>
+      <div class="product-grid-item product">${amount('16.849,00 MAD')}</div>`;
+
+    it('reads the current price from a JSON-LD price specification', () => {
+      const jsonLd = JSON.stringify({
+        '@type': 'Product',
+        offers: [
+          {
+            '@type': 'Offer',
+            priceSpecification: [
+              { price: '4100.00', priceType: 'https://schema.org/ListPrice' },
+              { price: '3699.00' },
+            ],
+          },
+        ],
+      });
+      const html = `<script type="application/ld+json">${jsonLd}</script>${others}`;
+      expect(extractOfferFromHtml(html, config).priceMad).toBe(3699);
+    });
+
+    it("trusts the page's price tag over the first price in the page", () => {
+      const html = `<meta property="product:price:amount" content="3699.00">
+        <div class="unknown-carousel">${amount('16.849,00 MAD')}</div>`;
+      expect(extractOfferFromHtml(html, config).priceMad).toBe(3699);
+    });
+
+    it('skips cards of other products when only the layout has prices', () => {
+      const html = `${others}<p class="price"><span class="woocommerce-Price-amount">3.699,00 MAD</span></p>`;
+      expect(extractOfferFromHtml(html, config).priceMad).toBe(3699);
+    });
   });
 
   it('extracts MPN, SKU, and EAN/GTIN13 identifiers from Schema.org JSON-LD', () => {

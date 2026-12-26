@@ -1,7 +1,6 @@
 import * as cheerio from 'cheerio';
 import { Prisma } from '@prisma/client';
 import type {
-  HardwareCategory,
   MerchantScrapeConfig,
   MerchantStockStatus,
   TriggerDiscoveryInput,
@@ -14,181 +13,19 @@ import {
   safeFetchExternal,
 } from '../../utils/safeFetch.js';
 import { recomputeProductOfferSummary } from '../merchants/merchants.service.js';
-import { extractOfferFromHtml, parseMoroccanPrice } from './scraper.service.js';
+import {
+  buildSearchQuery,
+  isProductMatch,
+  rankMatches,
+  type ProductTarget,
+} from './productMatching.js';
+import {
+  extractOfferFromHtml,
+  PAGE_HEADERS,
+  parseMoroccanPrice,
+} from './scraper.service.js';
 
-const REQUEST_HEADERS = {
-  'User-Agent':
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-  Accept: 'application/json, text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
-  'Accept-Language': 'fr-MA,fr;q=0.9,en;q=0.8',
-};
-
-function normalizeText(value: string): string {
-  return value
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
-}
-
-const EXCLUDE_WHOLE_PC_WORDS = [
-  'pc gamer',
-  'pc portable',
-  'laptop',
-  'notebook',
-  'ordinateur',
-  'pack gamer',
-  'setup complet',
-  'boitier pc',
-  'configuration',
-  'config gamer',
-  'unite centrale',
-];
-
-function buildSearchQuery(productName: string, category: HardwareCategory): string {
-  // For CPUs, GPUs, and well-known models, shorter model queries yield much better search hits
-  const cleaned = productName
-    .replace(/\b(processor|gaming|graphics card|motherboard|power supply)\b/gi, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  const words = cleaned.split(' ');
-  if (category === 'CPU') {
-    // e.g., "Intel Core i7-14700K" -> "14700K", "AMD Ryzen 7 7800X3D" -> "7800X3D"
-    const modelToken = words.find((w) => /\d{4,5}[a-z0-9]*/i.test(w));
-    if (modelToken) return modelToken;
-  }
-
-  return words.slice(0, 4).join(' ');
-}
-
-function isLikelyProductMatch(
-  targetName: string,
-  targetCategory: HardwareCategory,
-  candidateTitle: string
-): boolean {
-  const normTarget = normalizeText(targetName);
-  const normCandidate = normalizeText(candidateTitle);
-  if (!normCandidate) return false;
-
-  // Exclude full PC builds / laptops when searching for individual components
-  if (targetCategory !== 'CASE') {
-    for (const banned of EXCLUDE_WHOLE_PC_WORDS) {
-      if (!normTarget.includes(banned) && normCandidate.includes(banned)) {
-        return false;
-      }
-    }
-  }
-
-  // When searching for a non-GPU component (e.g. CPU), reject full-system titles mentioning RTX/GeForce/Radeon
-  if (targetCategory !== 'GPU') {
-    if (
-      normCandidate.includes('rtx') ||
-      normCandidate.includes('geforce') ||
-      normCandidate.includes('radeon')
-    ) {
-      return false;
-    }
-  }
-
-  const targetTokens = normTarget.split(' ').filter((t) => t.length >= 2);
-  const candidateTokens = new Set(normCandidate.split(' '));
-
-  // Every alphanumeric model token containing digits (e.g., "14700k", "7800x3d", "4070", "b650") must match exactly
-  const modelTokens = targetTokens.filter((t) => /\d/.test(t) && t.length >= 3);
-  for (const mt of modelTokens) {
-    if (!candidateTokens.has(mt)) {
-      return false;
-    }
-  }
-
-  // Important variant qualifiers must match if present in target or candidate
-  const variantQualifiers = ['super', 'ti', 'xt', 'xtx', 'x3d', 'kf', 'ks', 'sfx'];
-  for (const q of variantQualifiers) {
-    const inTarget = targetTokens.includes(q);
-    const inCandidate = candidateTokens.has(q);
-    if (inTarget !== inCandidate) {
-      return false;
-    }
-  }
-
-  // At least 2 meaningful tokens must overlap (or all tokens if target is short)
-  const matchedCount = targetTokens.filter((t) => candidateTokens.has(t)).length;
-  return matchedCount >= Math.min(2, targetTokens.length);
-}
-
-export interface ProductTarget {
-  id: string;
-  name: string;
-  slug: string;
-  sku: string;
-  mpn?: string | null;
-  ean?: string | null;
-  category: HardwareCategory;
-}
-
-export interface CandidateIdentifiers {
-  sku?: string;
-  mpn?: string;
-  ean?: string;
-}
-
-export function normalizeIdentifier(value?: string | null): string | null {
-  if (!value) return null;
-  const cleaned = value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-  return cleaned.length >= 5 ? cleaned : null;
-}
-
-export function normalizeEan(value?: string | null): string | null {
-  if (!value) return null;
-  const digits = value.replace(/\D/g, '').replace(/^0+/, '');
-  return digits.length >= 8 ? digits : null;
-}
-
-export function isExactIdentifierMatch(
-  target: Pick<ProductTarget, 'sku' | 'mpn' | 'ean'>,
-  candidate: CandidateIdentifiers
-): boolean {
-  const targetEan = normalizeEan(target.ean);
-  const candidateEan = normalizeEan(candidate.ean);
-  if (targetEan && candidateEan && targetEan === candidateEan) {
-    return true;
-  }
-
-  const targetCodes = [
-    normalizeIdentifier(target.mpn),
-    normalizeIdentifier(target.sku),
-  ].filter((v): v is string => v !== null);
-
-  const candidateCodes = [
-    normalizeIdentifier(candidate.mpn),
-    normalizeIdentifier(candidate.sku),
-  ].filter((v): v is string => v !== null);
-
-  return targetCodes.some((tc) => candidateCodes.includes(tc));
-}
-
-export function isProductMatch(
-  target: Pick<ProductTarget, 'name' | 'sku' | 'mpn' | 'ean' | 'category'>,
-  candidate: CandidateIdentifiers & { title: string }
-): boolean {
-  const normCandidate = normalizeText(candidate.title);
-  if (target.category !== 'CASE' && normCandidate) {
-    const normTarget = normalizeText(target.name);
-    for (const banned of EXCLUDE_WHOLE_PC_WORDS) {
-      if (!normTarget.includes(banned) && normCandidate.includes(banned)) {
-        return false;
-      }
-    }
-  }
-
-  if (isExactIdentifierMatch(target, candidate)) {
-    return true;
-  }
-
-  return isLikelyProductMatch(target.name, target.category, candidate.title);
-}
+const API_HEADERS = { ...PAGE_HEADERS, Accept: 'application/json' };
 
 interface DiscoveredOffer {
   productUrl: string;
@@ -211,6 +48,11 @@ export interface CatalogEntry {
 
 const MAX_WOO_CATALOG_PAGES = 15;
 const WOO_PAGE_SIZE = 100;
+
+/** WooCommerce sends names as HTML ("&#8211;" for a dash). */
+function decodeEntities(value: string): string {
+  return value.includes('&') ? cheerio.load(value).text() : value;
+}
 
 function parseWooProductItem(item: unknown): CatalogEntry | null {
   if (!item || typeof item !== 'object') return null;
@@ -250,7 +92,7 @@ function parseWooProductItem(item: unknown): CatalogEntry | null {
     p.is_in_stock === false ? 'OUT_OF_STOCK' : 'IN_STOCK';
 
   return {
-    title: p.name,
+    title: decodeEntities(p.name),
     productUrl: p.permalink,
     priceMad: stockStatus === 'OUT_OF_STOCK' && !priceMad ? null : priceMad,
     originalPriceMad,
@@ -269,7 +111,7 @@ async function fetchWooStoreCatalog(
     try {
       const url = `${baseUrl}/wp-json/wc/store/v1/products?per_page=${WOO_PAGE_SIZE}&page=${page}`;
       const res = await safeFetchExternal(url, {
-        headers: REQUEST_HEADERS,
+        headers: API_HEADERS,
         timeoutMs: 8_000,
         allowedBaseUrl: baseUrl,
       });
@@ -360,7 +202,7 @@ async function fetchSitemapCatalog(
   for (const sitemapUrl of candidateSitemaps) {
     try {
       const res = await safeFetchExternal(sitemapUrl, {
-        headers: REQUEST_HEADERS,
+        headers: PAGE_HEADERS,
         timeoutMs: 8_000,
         allowedBaseUrl: baseUrl,
       });
@@ -383,7 +225,7 @@ async function fetchSitemapCatalog(
         for (const childUrl of childProductSitemaps) {
           try {
             const childRes = await safeFetchExternal(childUrl, {
-              headers: REQUEST_HEADERS,
+              headers: PAGE_HEADERS,
               timeoutMs: 8_000,
               allowedBaseUrl: baseUrl,
             });
@@ -440,50 +282,101 @@ async function fetchMerchantCatalog(
   );
 }
 
-async function matchFromCatalog(
-  catalog: CatalogEntry[],
+interface Listing {
+  title: string;
+  productUrl: string;
+  /** Price shown on the search results, used when the page has none. */
+  fallbackPrice?: number | null;
+}
+
+/** Listings to open per store before giving up on finding one in stock. */
+const MAX_DETAIL_PAGES = 3;
+
+/**
+ * Opens a product page and reads its offer. Returns null when the page sells
+ * another product, or when neither price nor stock can be read: an unreadable
+ * page says nothing about availability.
+ */
+async function readProductPage(
+  listing: Listing,
   target: ProductTarget,
   baseUrl: string,
   config?: MerchantScrapeConfig
 ): Promise<DiscoveredOffer | null> {
-  const matched = catalog.find((entry) => isProductMatch(target, entry));
-  if (!matched) return null;
-
-  if (!matched.needsDetailScrape) {
-    return {
-      productUrl: matched.productUrl,
-      priceMad: matched.priceMad,
-      originalPriceMad: matched.originalPriceMad,
-      stockStatus: matched.stockStatus,
-    };
-  }
-
   try {
-    const pageRes = await safeFetchExternal(matched.productUrl, {
-      headers: REQUEST_HEADERS,
+    const res = await safeFetchExternal(listing.productUrl, {
+      headers: PAGE_HEADERS,
       timeoutMs: 8_000,
       allowedBaseUrl: baseUrl,
     });
-    if (!pageRes.ok) return null;
+    if (!res.ok) return null;
 
-    const pageHtml = await readResponseTextWithLimit(pageRes);
-    const extracted = extractOfferFromHtml(pageHtml, config);
-    const stockStatus: MerchantStockStatus =
-      extracted.stockStatus ?? (extracted.priceMad ? 'IN_STOCK' : 'OUT_OF_STOCK');
-
-    if (extracted.priceMad === null && stockStatus !== 'OUT_OF_STOCK') {
+    const extracted = extractOfferFromHtml(
+      await readResponseTextWithLimit(res),
+      config
+    );
+    // The page title is more complete than the link that led here
+    if (
+      !isProductMatch(target, {
+        title: extracted.title ?? listing.title,
+        ...extracted.identifiers,
+      })
+    ) {
       return null;
     }
 
+    const priceMad = extracted.priceMad ?? listing.fallbackPrice ?? null;
+    const stockStatus =
+      extracted.stockStatus ?? (priceMad !== null ? 'IN_STOCK' : null);
+    if (stockStatus === null) return null;
+    if (priceMad === null && stockStatus !== 'OUT_OF_STOCK') return null;
+
     return {
-      productUrl: matched.productUrl,
-      priceMad: extracted.priceMad,
+      productUrl: listing.productUrl,
+      priceMad,
       originalPriceMad: null,
       stockStatus,
     };
   } catch {
     return null;
   }
+}
+
+/** Opens the best listings in order until one is in stock, else keeps the best readable one. */
+async function readBestListing(
+  listings: Listing[],
+  target: ProductTarget,
+  baseUrl: string,
+  config?: MerchantScrapeConfig
+): Promise<DiscoveredOffer | null> {
+  let best: DiscoveredOffer | null = null;
+  for (const listing of listings.slice(0, MAX_DETAIL_PAGES)) {
+    const offer = await readProductPage(listing, target, baseUrl, config);
+    if (offer && offer.stockStatus !== 'OUT_OF_STOCK') return offer;
+    best ??= offer;
+  }
+  return best;
+}
+
+async function matchFromCatalog(
+  catalog: CatalogEntry[],
+  target: ProductTarget,
+  baseUrl: string,
+  config?: MerchantScrapeConfig
+): Promise<DiscoveredOffer | null> {
+  const matches = rankMatches(target, catalog);
+  const best = matches[0];
+  if (!best) return null;
+  if (best.needsDetailScrape) {
+    return readBestListing(matches, target, baseUrl, config);
+  }
+
+  return {
+    productUrl: best.productUrl,
+    priceMad: best.priceMad,
+    originalPriceMad: best.originalPriceMad,
+    stockStatus: best.stockStatus,
+  };
 }
 
 async function tryHtmlSearchAndScrape(
@@ -500,7 +393,7 @@ async function tryHtmlSearchAndScrape(
   for (const searchUrl of searchUrls) {
     try {
       const res = await safeFetchExternal(searchUrl, {
-        headers: REQUEST_HEADERS,
+        headers: PAGE_HEADERS,
         timeoutMs: 8_000,
         allowedBaseUrl: baseUrl,
       });
@@ -509,7 +402,7 @@ async function tryHtmlSearchAndScrape(
       const html = await readResponseTextWithLimit(res);
       const $ = cheerio.load(html);
 
-      const candidates: Array<{ title: string; href: string; cardPriceText?: string }> = [];
+      const candidates: Listing[] = [];
 
       // WooCommerce & PrestaShop product card selectors
       const cardSelectors = [
@@ -545,52 +438,23 @@ async function tryHtmlSearchAndScrape(
             !href.includes('/product-category/') &&
             !href.includes('/categorie/')
           ) {
-            candidates.push({ title, href, cardPriceText });
+            candidates.push({
+              title,
+              productUrl: href,
+              fallbackPrice: parseMoroccanPrice(cardPriceText),
+            });
           }
         });
         if (candidates.length > 0) break;
       }
 
-      const matched = candidates.find((c) =>
-        isLikelyProductMatch(target.name, target.category, c.title)
+      const found = await readBestListing(
+        rankMatches(target, candidates),
+        target,
+        baseUrl,
+        config
       );
-      if (!matched) continue;
-
-      // Fetch the actual product detail page for exact JSON-LD / CSS price & stock
-      const pageRes = await safeFetchExternal(matched.href, {
-        headers: REQUEST_HEADERS,
-        timeoutMs: 8_000,
-        allowedBaseUrl: baseUrl,
-      });
-      if (!pageRes.ok) continue;
-
-      const pageHtml = await readResponseTextWithLimit(pageRes);
-      const extracted = extractOfferFromHtml(pageHtml, config);
-      if (
-        extracted.identifiers &&
-        !isProductMatch(target, {
-          title: matched.title,
-          ...extracted.identifiers,
-        })
-      ) {
-        continue;
-      }
-      const fallbackPrice = parseMoroccanPrice(matched.cardPriceText);
-
-      const priceMad = extracted.priceMad ?? fallbackPrice;
-      const stockStatus: MerchantStockStatus =
-        extracted.stockStatus ?? (priceMad ? 'IN_STOCK' : 'OUT_OF_STOCK');
-
-      if (priceMad === null && stockStatus !== 'OUT_OF_STOCK') {
-        continue;
-      }
-
-      return {
-        productUrl: matched.href,
-        priceMad,
-        originalPriceMad: null,
-        stockStatus,
-      };
+      if (found) return found;
     } catch {
       // Try next search URL pattern
     }
@@ -617,6 +481,7 @@ export const discoveryService = {
         sku: true,
         mpn: true,
         ean: true,
+        brand: true,
         category: true,
       },
     });
@@ -632,7 +497,7 @@ export const discoveryService = {
       orderBy: { name: 'asc' },
     });
 
-    const query = buildSearchQuery(product.name, product.category);
+    const query = buildSearchQuery(product);
     const now = new Date();
 
     let discoveredCount = 0;

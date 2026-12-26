@@ -13,6 +13,27 @@ import {
 } from '../../utils/safeFetch.js';
 import { recomputeProductOfferSummary } from '../merchants/merchants.service.js';
 
+/** Ask for HTML only: some stores answer an empty page when JSON is accepted. */
+export const PAGE_HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  'Accept-Language': 'fr-MA,fr;q=0.9,en;q=0.8',
+};
+
+/** Cards for other products shown on a product page (related, upsells, menus). */
+const OTHER_PRODUCT_CARDS = [
+  '.related',
+  '.upsells',
+  '.up-sells',
+  '.cross-sells',
+  '.product-grid-item',
+  '.product-small',
+  '.product-miniature',
+  'li.product',
+  '.wd-products-nav', // Previous/next product links
+].join(', ');
+
 /**
  * Normalizes Moroccan price strings such as:
  * - "4 290,00 DH" -> 4290
@@ -91,6 +112,17 @@ function extractStringField(value: unknown): string | undefined {
   return undefined;
 }
 
+/** Newer WooCommerce puts the price here, next to the crossed-out one. */
+function priceFromSpecification(raw: unknown): unknown {
+  const specs = (Array.isArray(raw) ? raw : [raw]).filter(
+    (s): s is Record<string, unknown> => !!s && typeof s === 'object'
+  );
+  const current = specs.find(
+    (s) => !/ListPrice|Strikethrough/i.test(String(s.priceType ?? ''))
+  );
+  return (current ?? specs[0])?.price;
+}
+
 export interface ExtractedIdentifiers {
   mpn?: string;
   sku?: string;
@@ -149,7 +181,10 @@ function findProductOfferInJsonLd(node: unknown): {
         if (!offer || typeof offer !== 'object') continue;
         const o = offer as Record<string, unknown>;
         const priceMad = parseMoroccanPrice(
-          (o.price ?? o.lowPrice) as string | number | undefined
+          (o.price ?? o.lowPrice ?? priceFromSpecification(o.priceSpecification)) as
+            | string
+            | number
+            | undefined
         );
         const stockStatus = mapSchemaOrgAvailability(o.availability);
         if (priceMad !== null || stockStatus !== null || identifiers) {
@@ -170,6 +205,8 @@ export interface ExtractedOfferData {
   priceMad: number | null;
   stockStatus: MerchantStockStatus | null;
   source: 'JSON_LD' | 'CSS' | 'NONE';
+  /** The page's own product title, when it has one. */
+  title?: string;
   identifiers?: ExtractedIdentifiers;
 }
 
@@ -184,6 +221,12 @@ export function extractOfferFromHtml(
   let stockStatus: MerchantStockStatus | null = null;
   let source: 'JSON_LD' | 'CSS' | 'NONE' = 'NONE';
   let identifiers: ExtractedIdentifiers | undefined;
+
+  // First match that belongs to this page's own product
+  const firstOwn = (selector: string) =>
+    $(selector)
+      .filter((_i, el) => $(el).closest(OTHER_PRODUCT_CARDS).length === 0)
+      .first();
 
   // 1. JSON-LD Schema.org Product extraction (most reliable across WooCommerce & PrestaShop)
   if (useJsonLd) {
@@ -214,9 +257,13 @@ export function extractOfferFromHtml(
 
   // 2. CSS Selector Fallback for price
   if (priceMad === null) {
+    const metaPrice = 'meta[property="product:price:amount"]';
     const priceSelectors = [
+      // The page's own price tag cannot be confused with another product's, so
+      // it goes first unless this store's structured data is switched off
+      ...(useJsonLd ? [metaPrice] : []),
       ...(config?.priceSelector ? [config.priceSelector] : []),
-      'meta[property="product:price:amount"]',
+      metaPrice,
       '[itemprop="price"]',
       '.price ins .woocommerce-Price-amount',
       '.price .woocommerce-Price-amount',
@@ -224,7 +271,7 @@ export function extractOfferFromHtml(
     ];
 
     for (const selector of priceSelectors) {
-      const el = $(selector).first();
+      const el = firstOwn(selector);
       if (!el.length) continue;
       const raw = el.attr('content') ?? el.text();
       const parsed = parseMoroccanPrice(raw);
@@ -260,7 +307,7 @@ export function extractOfferFromHtml(
     ).map((k) => k.toLowerCase());
 
     for (const selector of stockSelectors) {
-      const text = $(selector).first().text().trim().toLowerCase();
+      const text = firstOwn(selector).text().trim().toLowerCase();
       if (!text) continue;
       if (outKeywords.some((k) => text.includes(k))) {
         stockStatus = 'OUT_OF_STOCK';
@@ -277,10 +324,15 @@ export function extractOfferFromHtml(
     }
   }
 
+  const title = ['.product_title', 'h1[itemprop="name"]', 'h1']
+    .map((selector) => firstOwn(selector).text().replace(/\s+/g, ' ').trim())
+    .find((text) => text.length > 0);
+
   return {
     priceMad,
     stockStatus,
     source,
+    ...(title ? { title } : {}),
     ...(identifiers ? { identifiers } : {}),
   };
 }
@@ -312,13 +364,7 @@ export const scraperService = {
 
     try {
       const response = await safeFetchExternal(offer.productUrl, {
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-          Accept:
-            'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          'Accept-Language': 'fr-MA,fr;q=0.9,en;q=0.8',
-        },
+        headers: PAGE_HEADERS,
         timeoutMs: 10_000,
       });
 
