@@ -463,6 +463,66 @@ async function tryHtmlSearchAndScrape(
   return null;
 }
 
+/** Same page, whatever the "www.", trailing slash or accents encoding. */
+function pageKey(url: string): string {
+  try {
+    const { hostname, pathname, search } = new URL(url);
+    const path = decodeURIComponent(pathname).replace(/\/+$/, '');
+    return `${hostname.replace(/^www\./, '')}${path}${search}`.toLowerCase();
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * True only when the store itself shows that a saved link sells another
+ * product. A page that is blocked, gone or unreadable proves nothing.
+ */
+async function sellsAnotherProduct(
+  productUrl: string,
+  target: ProductTarget,
+  baseUrl: string,
+  catalog: CatalogEntry[] | null,
+  config?: MerchantScrapeConfig
+): Promise<boolean> {
+  const key = pageKey(productUrl);
+  // Sitemap titles are guessed from the address, so those pages are opened
+  const listed = catalog?.find(
+    (entry) => !entry.needsDetailScrape && pageKey(entry.productUrl) === key
+  );
+  if (listed) return !isProductMatch(target, listed);
+
+  try {
+    const res = await safeFetchExternal(productUrl, {
+      headers: PAGE_HEADERS,
+      timeoutMs: 8_000,
+      allowedBaseUrl: baseUrl,
+    });
+    if (!res.ok) return false;
+
+    const html = await readResponseTextWithLimit(res);
+    const extracted = extractOfferFromHtml(html, config);
+    // Without a heading and an offer this is not a product page (home page
+    // after a redirect, "checking your browser" screen...)
+    if (!extracted.title) return false;
+    if (extracted.priceMad === null && extracted.stockStatus === null) return false;
+
+    // Some themes put the store's name in the heading, so every name the page
+    // gives itself has to disagree
+    const $ = cheerio.load(html);
+    const names = [
+      extracted.title,
+      $('meta[property="og:title"]').attr('content')?.trim(),
+      $('head > title').first().text().trim(),
+    ].filter((name): name is string => !!name);
+    return !names.some((title) =>
+      isProductMatch(target, { title, ...extracted.identifiers })
+    );
+  } catch {
+    return false;
+  }
+}
+
 export const discoveryService = {
   async discoverForProduct(
     productId: string,
@@ -503,6 +563,7 @@ export const discoveryService = {
     let discoveredCount = 0;
     let inStockCount = 0;
     let outOfStockCount = 0;
+    let removedCount = 0;
 
     // Optionally clear old guessed seed offers (/produit/<slug>) or category links
     if (options?.replaceGuessedOffers) {
@@ -544,8 +605,6 @@ export const discoveryService = {
               : null) ??
             (await tryHtmlSearchAndScrape(baseUrl, query, product, config));
 
-          if (!found) return;
-
           const existing = await prisma.merchantOffer.findUnique({
             where: {
               productId_merchantId: {
@@ -553,10 +612,46 @@ export const discoveryService = {
                 merchantId: merchant.id,
               },
             },
-            select: { isManualOverride: true },
+            select: {
+              id: true,
+              productUrl: true,
+              isManualOverride: true,
+              isActive: true,
+            },
           });
 
           if (existing?.isManualOverride) return;
+
+          if (!found) {
+            // Hidden offers are not shown to customers and stay as the admin left them
+            if (
+              existing?.isActive &&
+              (await sellsAnotherProduct(
+                existing.productUrl,
+                product,
+                baseUrl,
+                catalog,
+                config
+              ))
+            ) {
+              // Skipped if an admin changed the offer while its page was loading
+              const { count } = await prisma.merchantOffer.deleteMany({
+                where: {
+                  id: existing.id,
+                  productUrl: existing.productUrl,
+                  isManualOverride: false,
+                  isActive: true,
+                },
+              });
+              if (count > 0) {
+                removedCount += 1;
+                console.log(
+                  `[discovery] removed mismatched offer: "${product.name}" at ${merchant.name}: ${existing.productUrl}`
+                );
+              }
+            }
+            return;
+          }
 
           await prisma.merchantOffer.upsert({
             where: {
@@ -620,6 +715,7 @@ export const discoveryService = {
       discoveredCount,
       inStockCount,
       outOfStockCount,
+      removedCount,
     };
   },
 
@@ -640,6 +736,7 @@ export const discoveryService = {
     const catalogCache = new Map<string, CatalogEntry[] | null>();
 
     let totalDiscovered = 0;
+    let totalRemoved = 0;
     let productsFailed = 0;
     for (const p of products) {
       try {
@@ -649,6 +746,7 @@ export const discoveryService = {
           catalogCache,
         });
         totalDiscovered += res.discoveredCount;
+        totalRemoved += res.removedCount;
       } catch (err) {
         // One bad product must not stop the rest of the catalog
         productsFailed += 1;
@@ -660,6 +758,7 @@ export const discoveryService = {
       productsScanned: products.length - productsFailed,
       productsFailed,
       totalDiscovered,
+      totalRemoved,
     };
   },
 };

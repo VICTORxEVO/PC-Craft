@@ -116,6 +116,7 @@ export function ProductOffersManager({ productId }: { productId: string }) {
         discoveredCount: number;
         inStockCount: number;
         outOfStockCount: number;
+        removedCount: number;
       }>('/admin/scraper/discover', {
         method: 'POST',
         body: { productId, replaceGuessedOffers: true },
@@ -126,7 +127,11 @@ export function ProductOffersManager({ productId }: { productId: string }) {
       });
       queryClient.invalidateQueries({ queryKey: ['admin', 'products'] });
       toast.success(
-        `Scanned ${res.merchantsScanned} Moroccan stores: found ${res.discoveredCount} real offers (${res.inStockCount} in stock, ${res.outOfStockCount} OOS)`
+        `Scanned ${res.merchantsScanned} Moroccan stores: found ${res.discoveredCount} real offers (${res.inStockCount} in stock, ${res.outOfStockCount} OOS)${
+          res.removedCount > 0
+            ? `, removed ${res.removedCount} for the wrong product`
+            : ''
+        }`
       );
     },
     onError: (err) => {
@@ -315,7 +320,7 @@ export function ProductOffersManager({ productId }: { productId: string }) {
               onChange={(e) => setIsManualOverride(e.target.checked)}
               className="h-4 w-4 accent-[var(--accent-primary)]"
             />
-            Lock as Manual Override (prevent automated scraper from overwriting)
+            Lock as Manual Override (prevent automated scraper from overwriting or removing it)
           </label>
 
           <Button

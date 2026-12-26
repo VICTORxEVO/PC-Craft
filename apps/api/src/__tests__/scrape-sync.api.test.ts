@@ -198,6 +198,7 @@ describe('Bulk discovery coverage', () => {
           discoveredCount: 1,
           inStockCount: 1,
           outOfStockCount: 0,
+          removedCount: 0,
         };
       }
     );
